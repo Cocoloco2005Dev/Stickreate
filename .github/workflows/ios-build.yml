@@ -1,0 +1,173 @@
+name: iOS Compile
+
+# Compile-only gate: no simulator boot, no tests. Its only purpose is to fail in
+# a couple of minutes with the compiler diagnostics and nothing else.
+# iOS Fast Verify calls it as its first job (verify waits on it), and it can be
+# dispatched alone for a fast error check.
+on:
+  workflow_call:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  XCODE_PROJECT: Stickreate.xcodeproj
+  XCODE_SCHEME: Stickreate
+
+jobs:
+  compile:
+    name: Compile (fast fail)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          CHOSEN=$(python3 - <<'PY'
+          import glob, os, re
+          apps = glob.glob('/Applications/Xcode*.app')
+          def ver(p):
+              m = re.search(r'Xcode[_.]?(\d+)(?:[_.](\d+))?', os.path.basename(p))
+              return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
+          apps.sort(key=ver)
+          print(apps[-1] if apps else '')
+          PY
+          )
+          [ -n "$CHOSEN" ] || { echo "No Xcode found"; exit 1; }
+          echo "Selecting $CHOSEN"
+          sudo xcode-select -s "$CHOSEN/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
+
+      - name: Cache SPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      # Same key as the verify job in ios-fast.yml on purpose: verify restores
+      # what this job saved, so its build-for-testing is incremental.
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: dd-${{ runner.os }}-${{ hashFiles('project.yml', 'Stickreate/**/*.swift', 'StickreateTests/**/*.swift', 'StickreateUITests/**/*.swift') }}
+          restore-keys: |
+            dd-${{ runner.os }}-
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Resolve Swift packages
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+
+      # App target only, generic destination so no simulator is picked or booted.
+      # -quiet keeps stdout to warnings/errors, tee keeps the full log.
+      - name: Compile app
+        run: |
+          set -uo pipefail
+          xcodebuild build \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -quiet -parallelizeTargets \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            SWIFT_COMPILATION_MODE=incremental \
+            2>&1 | tee build.log
+
+      # Only reached if the app compiled; reuses the build above, so only the
+      # test bundles are new work.
+      - name: Compile test targets
+        run: |
+          set -uo pipefail
+          xcodebuild build-for-testing \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -quiet -parallelizeTargets \
+            CODE_SIGNING_ALLOWED=NO \
+            COMPILER_INDEX_STORE_ENABLE=NO \
+            SWIFT_COMPILATION_MODE=incremental \
+            2>&1 | tee -a build.log
+
+      # Nothing but diagnostics: no build log dump, no per-target noise.
+      - name: Compiler diagnostics
+        if: failure()
+        run: |
+          set -uo pipefail
+          python3 - <<'PY'
+          import os, re
+
+          WS = (os.environ.get("GITHUB_WORKSPACE") or "") + "/"
+          LOC = re.compile(r"^(.+?):(\d+)(?::(\d+))?:\s*(error|warning):\s*(.+)$")
+          CAP = 100
+
+          uniq = {}
+          if os.path.isfile("build.log"):
+              with open("build.log", errors="replace") as fh:
+                  for raw in fh:
+                      line = raw.strip().replace("file://", "").replace(WS, "")
+                      if line and ("error:" in line or "warning: unre" in line):
+                          uniq.setdefault(line, None)
+
+          lines = list(uniq)
+          for i, line in enumerate(lines):
+              if i >= CAP:
+                  print("::error::%d more diagnostic lines; see the build-log artifact" % (len(lines) - CAP))
+                  break
+              m = LOC.match(line)
+              if not m:
+                  print("::error::%s" % line.replace("%", "%25"))
+                  continue
+              path, num, col, sev, msg = m.groups()
+              loc = " file=%s,line=%s" % (path, num)
+              if col:
+                  loc += ",col=%s" % col
+              sev = "error" if sev == "error" else "warning"
+              print("::%s%s::%s" % (sev, loc, msg.replace("%", "%25")))
+
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+              out.write("## Compile diagnostics\n\n")
+              if not lines:
+                  out.write("No `error:` lines in build.log.\n")
+              else:
+                  out.write("%d unique line(s):\n\n```\n" % len(lines))
+                  out.write("\n".join(lines[:200]))
+                  out.write("\n```\n")
+                  if len(lines) > 200:
+                      out.write("\n%d more in the build-log artifact.\n" % (len(lines) - 200))
+          PY
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,8 +1,9 @@
 name: iOS Fast Verify
 
-# Fast feedback loop: build once, run unit + UI tests, and always hand back
-# screenshots as PNGs. Uses the same "newest Xcode" selection as ios.yml so the
-# two workflows can never disagree about the SDK.
+# Fast feedback loop: compile first (fails in a couple of minutes on plain
+# compile errors, prints the diagnostics only), then build once, run unit + UI
+# tests, and always hand back screenshots as PNGs. Uses the same "newest Xcode"
+# selection as ios.yml so the two workflows can never disagree about the SDK.
 on:
   push:
     branches: [rework]
@@ -20,8 +21,16 @@ env:
   XCODE_SCHEME: Stickreate
 
 jobs:
+  # Compile-only gate lives in ios-build.yml (reusable workflow): no
+  # simulator, no tests. verify waits on it, so a compile error stops the run
+  # in a couple of minutes instead of after a full build + simulator boot.
+  compile:
+    name: Compile (fast fail)
+    uses: ./.github/workflows/ios-build.yml
+
   verify:
     name: Unit + UI screenshots
+    needs: compile
     runs-on: macos-15
     timeout-minutes: 30
     steps:
