@@ -6000,6 +6000,306 @@
           }
         }
       }
+    },
+    "Choose More Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí más sonido"
+          }
+        }
+      }
+    },
+    "Can't Read the Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede leer el sonido"
+          }
+        }
+      }
+    },
+    "No Audio in This Video" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este video no tiene audio"
+          }
+        }
+      }
+    },
+    "Couldn't Finish the Export" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo terminar la exportación"
+          }
+        }
+      }
+    },
+    "The Sound Is Too Large" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sonido es demasiado grande"
+          }
+        }
+      }
+    },
+    "Nothing to Export Yet" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no hay nada para exportar"
+          }
+        }
+      }
+    },
+    "Couldn't Record" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo grabar"
+          }
+        }
+      }
+    },
+    "Select a longer range." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí un tramo más largo."
+          }
+        }
+      }
+    },
+    "Choose another file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí otro archivo."
+          }
+        }
+      }
+    },
+    "Record one or choose a file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabá uno o elegí un archivo."
+          }
+        }
+      }
+    },
+    "Try again." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probá de nuevo."
+          }
+        }
+      }
+    },
+    "Try a shorter length." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probá con una duración más corta."
+          }
+        }
+      }
+    },
+    "Try a shorter range." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Probá con un tramo más corto."
+          }
+        }
+      }
+    },
+    "The trimmed sound came out %lld ms instead of %lld ms." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sonido recortado salió en %lld ms en vez de %lld ms."
+          }
+        }
+      }
+    },
+    "Loudest %lld s starts at %@ s" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El tramo más fuerte de %lld s empieza en %@ s"
+          }
+        }
+      }
+    },
+    "Use Suggested Trim" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar recorte sugerido"
+          }
+        }
+      }
+    },
+    "Mostly silence. Pick another part of the file or record a sound." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Casi todo es silencio. Elegí otra parte del archivo o grabá un sonido."
+          }
+        }
+      }
+    },
+    "Skip %@ s of Silence" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saltar %@ s de silencio"
+          }
+        }
+      }
+    },
+    "Export" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar"
+          }
+        }
+      }
+    },
+    "Creating MP4…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando MP4…"
+          }
+        }
+      }
+    },
+    "Export MP4 with Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar MP4 con sonido"
+          }
+        }
+      }
+    },
+    "For WhatsApp's own sticker creator (beta, rolling out per account). WhatsApp Web, Desktop and the stable iPhone app send it as a normal video." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Para el creador de stickers de WhatsApp (beta, se habilita por cuenta). WhatsApp Web, Desktop y la app estable de iPhone lo envían como un video normal."
+          }
+        }
+      }
+    },
+    "WhatsApp's video creator trims video-derived sound to 5 s; image-based stickers can use 10 s." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El creador de video de WhatsApp recorta a 5 s el sonido que viene de un video; los stickers basados en imagen pueden usar 10 s."
+          }
+        }
+      }
+    },
+    "Export WebP + Opus Pair" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar par WebP + Opus"
+          }
+        }
+      }
+    },
+    "Export Project Bundle" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar proyecto completo"
+          }
+        }
+      }
+    },
+    "Length" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración"
+          }
+        }
+      }
+    },
+    "Audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio"
+          }
+        }
+      }
+    },
+    "Matte Color" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Color de fondo"
+          }
+        }
+      }
+    },
+    "Replace" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reemplazar"
+          }
+        }
+      }
+    },
+    "Mute" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Silenciar"
+          }
+        }
+      }
     }
   },
   "version" : "1.0"
