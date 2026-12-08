@@ -153,4 +153,61 @@ final class StickerEncoderBudgetTests: XCTestCase {
         // If it did fit, it must meet the 480 KB target, not just the 500 KB cap.
         XCTAssertLessThanOrEqual(data.count, 480 * 1024)
     }
+
+    /// A payload that fits on the first probe must not be re-encoded. This is
+    /// the whole point of the size model: one encode for the easy case.
+    func testFittingProbeUsesASingleEncode() {
+        let frames = [
+            Frame(image: solidImage(.systemRed), duration: 0.1),
+            Frame(image: solidImage(.systemGreen), duration: 0.1),
+            Frame(image: solidImage(.systemBlue), duration: 0.1)
+        ]
+        var attempts: [(Int, Int, Float, Int)] = []
+        let data = StickerEncoder.animatedSticker(
+            from: frames,
+            onAttempt: { attempts.append(($0, $1, $2, $3)) }
+        )
+        XCTAssertNotNil(data)
+        XCTAssertEqual(attempts.count, 1, "a fitting payload must stop after the probe")
+        XCTAssertEqual(attempts.first?.0 ?? -1, 1)
+        XCTAssertEqual(attempts.first?.2 ?? -1, StickerEncoder.animatedProbeQuality)
+    }
+
+    /// The ladder is bounded: even when every attempt overflows it never runs
+    /// more than four encodes, and each one gets smaller or cheaper.
+    func testEncodeLadderIsBounded() {
+        let frames = (0..<20).map { index in
+            Frame(image: noiseImage(seed: UInt64(index) + 100), duration: 0.1)
+        }
+        var attempts: [(Int, Int, Float, Int)] = []
+        let data = StickerEncoder.animatedSticker(
+            from: frames,
+            onAttempt: { attempts.append(($0, $1, $2, $3)) }
+        )
+        XCTAssertLessThanOrEqual(attempts.count, 4)
+        if !attempts.isEmpty {
+            XCTAssertEqual(attempts.map { $0.0 }, Array(1...attempts.count))
+        }
+        guard let data else { return }
+        XCTAssertLessThanOrEqual(data.count, Limits.maxAnimatedBytes)
+    }
+
+    /// A frame carrying straight RGBA keeps the payload and builds a same-sized,
+    /// upright image without a second buffer.
+    func testRGBAPayloadBuildsCanvasFrame() {
+        let side = 8
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        for offset in stride(from: 3, to: bytes.count, by: 4) {
+            bytes[offset] = 255
+        }
+        let rgab = FrameRGBA(width: side, height: side, bytes: Data(bytes))
+        guard let frame = Frame(rgba: rgab, duration: 0.05) else {
+            return XCTFail("a well-formed RGBA payload must build a frame")
+        }
+        XCTAssertEqual(frame.image.size, CGSize(width: CGFloat(side), height: CGFloat(side)))
+        XCTAssertEqual(frame.rgba?.bytes.count, bytes.count)
+
+        let bad = FrameRGBA(width: side, height: side, bytes: Data(bytes.dropLast()))
+        XCTAssertNil(Frame(rgba: bad, duration: 0.05), "a short payload must be rejected")
+    }
 }

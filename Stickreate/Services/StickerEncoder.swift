@@ -4,7 +4,7 @@ import SDWebImageWebPCoder
 
 /// Encodes artwork into WhatsApp-compliant WebP.
 ///
-/// Budgets (WhatsApp, iOS): static ≤ 100 KB, animated ≤ 500 KB,
+/// Budgets (WhatsApp, iOS): static ≤ 100 KB, animated ≤ 500 KB (target 480 KB),
 /// frames ≥ 8 ms, total animation ≤ 10 s, canvas exactly 512×512.
 enum StickerEncoder {
     // MARK: - Static
@@ -15,291 +15,219 @@ enum StickerEncoder {
         return encode(canvas, maxBytes: Limits.maxStaticBytes)
     }
 
-    // MARK: - Animated
+    // MARK: - Animated policy
 
     /// Target budget for animated stickers. WhatsApp enforces a 500 KB hard cap;
-    /// aim just under it so we can keep as many frames as possible.
-    private static let animatedByteBudget = 480 * 1024
+    /// 480 KB leaves headroom while keeping frames.
+    static let animatedByteBudget = 480 * 1024
 
-    /// Quality ladder (libwebp 0...100), ASCENDING. At each candidate frame count
-    /// the lowest quality is tried first: if even that overflows the budget, every
-    /// higher quality would too, so the candidate is abandoned without trying
-    /// them. Only when the lowest fits do qualities ramp up, and the highest that
-    /// fits wins. The whole quality ramp runs before any frames are dropped.
-    private static let animatedQualities: [Float] = [15, 25, 40, 60, 80]
+    /// Fixed quality of the first (full-length) encode. The size model then
+    /// predicts how many frames fit and the payload is re-encoded once.
+    static let animatedProbeQuality: Float = 25
 
-    /// libwebp compression method (0 = fastest … 6 = slowest). This is the single
-    /// biggest speed lever; the native encoder already exploits inter-frame
-    /// redundancy, so a slow method buys little. Normal attempts use 2; the large,
-    /// mostly-doomed first candidates use 0.
-    private static let animatedMethod = 2
-    private static let animatedFastMethod = 0
+    /// Second quality step, only when the resized payload still overflows.
+    static let animatedFallbackQuality: Float = 15
 
-    /// Frame count at or above which a candidate uses `animatedFastMethod`.
-    private static let fastMethodFrameThreshold = 96
+    /// Emergency quality for the very last attempt (no more frame drops).
+    static let animatedEmergencyQuality: Float = 10
 
-    /// Largest frame count the ladder starts from. A cut clip never needs to begin
-    /// at 220/240 frames, and every wasted large encode is seconds long.
-    private static let maxLadderStart = 160
+    /// libwebp compression method (0 = fastest … 6 = slowest). A low method is
+    /// the biggest speed lever; inter-frame compression does the heavy lifting.
+    private static let animatedMethod = 1
 
-    /// Fallback per-frame settings (SDWebImageWebPCoder), used only if the
-    /// native C encoder returns nil so we never regress to no sticker. Low method
-    /// and a small frame cap keep this slow path from becoming a 40 s outlier.
-    private static let fallbackMethod = 2
-    private static let fallbackPass = 1
+    /// Absolute frame floor. Preserving motion beats fitting a noisy clip.
+    static let minAnimatedFrames = 8
 
-    /// Largest candidate frame count that will fall back to the per-frame static
-    /// encoder when the native encoder fails. Above this the candidate is simply
-    /// abandoned — a full static re-encode of many frames is far too slow.
-    private static let fallbackFrameLimit = 60
-
-    /// Animated sticker from frames, using libwebp's native `WebPAnimEncoder`
-    /// (inter-frame compression) via `WebPAnimationEncoder`.
+    /// Predicted frame count that fits `budget`, given a payload of
+    /// `encodedBytes` encoded at `currentCount` frames.
     ///
-    /// Fewest-encodes ladder, frames preserved. Candidate frame counts are
-    /// processed DESCENDING (most frames first, start capped at `maxLadderStart`);
-    /// at each candidate qualities are tried ASCENDING. The moment the lowest
-    /// quality overflows the budget the candidate is abandoned (higher qualities
-    /// would only be larger) and the next, smaller candidate is tried. The first
-    /// candidate whose lowest quality fits wins, and qualities then ramp up to the
-    /// highest that still fits — so the returned payload has the most frames and
-    /// the best quality that both fit.
+    /// Linear size model: bytes scale with frame count. Clamped to
+    /// `minAnimatedFrames ... currentCount`; a non-positive budget (tests) or an
+    /// already-fitting payload returns `currentCount` unchanged. Pure.
+    static func fittedFrameCount(currentCount: Int, encodedBytes: Int, budget: Int) -> Int {
+        guard currentCount > minAnimatedFrames,
+              budget > 0,
+              encodedBytes > budget else {
+            return currentCount
+        }
+        let predicted = Int((Double(currentCount) * Double(budget) / Double(encodedBytes)).rounded(.down))
+        return min(currentCount, max(minAnimatedFrames, predicted))
+    }
+
+    /// Evenly-spaced source indices for `count` output frames. `count` is always
+    /// ≤ `sourceCount` here; ascending, unique. Pure.
+    static func resampleIndices(sourceCount: Int, count: Int) -> [Int] {
+        guard sourceCount > 0, count > 0 else { return [] }
+        guard count < sourceCount else { return Array(0..<sourceCount) }
+        let step = Double(sourceCount) / Double(count)
+        return (0..<count).map { min(sourceCount - 1, Int(Double($0) * step)) }
+    }
+
+    /// Animated sticker from an in-memory frame set (GIFs, tests).
     ///
-    /// Every normal attempt encodes with `minimize_size = false`. Only if the whole
-    /// ladder fails is a SINGLE last-resort encode run at the smallest frame count
-    /// and lowest quality with `minimize_size = true`. Falls back to the per-frame
-    /// static encoder only when the C encoder itself returns nil.
+    /// Fewest-encodes size ladder: encode once at `animatedProbeQuality`, predict
+    /// how many frames fit from the resulting byte count, re-encode once, then —
+    /// only if it still overflows — step the quality down. Normally ≤ 3 encodes
+    /// (4 in the pathological emergency path). Requires at least two frames.
     ///
-    /// The canvas stays exactly 512×512 (a WhatsApp requirement — dimensions are
-    /// never reduced). Requires at least two frames; one frame is not a valid
-    /// animated payload.
-    ///
-    /// When `targetDuration` is provided, frame durations are distributed as
-    /// whole milliseconds that sum to `targetDuration`. `onProgress` reports a
-    /// monotonic `0...1` fraction across frames and attempts; in-flight values
-    /// never exceed `0.999` and only a payload actually returned reports `1.0`.
-    ///
-    /// `byteBudget` overrides the 480 KB target; it exists so tests can force the
-    /// failure path without generating an incompressibly large clip.
+    /// `onProgress` reports a monotonic `0...1` fraction and only a returned
+    /// payload reports `1.0`; a failure never does.
     static func animatedSticker(
         from frames: [Frame],
         loopCount: Int = 0,
         targetDuration: TimeInterval? = nil,
         byteBudget: Int? = nil,
+        onAttempt: ((Int, Int, Float, Int) -> Void)? = nil,
         onProgress: ((Double) -> Void)? = nil
     ) -> Data? {
-        guard frames.count >= 2 else { return nil }
-        #if DEBUG
-        // Estimated source-set cost, captured before `frames` is released so the
-        // peak log can report the pre-release upper bound.
-        let sourceBytes = rgbaBytes(frames)
-        #endif
-        // Build the resident canvas set ONCE. `prepare` passes through any frame
-        // that is already a 512×512 upright canvas (no new pixel buffer), and
-        // this function keeps no reference to `frames` past this point, so the
-        // source set can be released (Release ARC) before the encode ladder and
-        // only the prepared set stays resident across it.
-        let prepared = prepare(frames)
-        guard prepared.count >= 2 else { return nil }
+        animatedSticker(
+            from: ArrayFrameSource(frames: frames),
+            loopCount: loopCount,
+            targetDuration: targetDuration,
+            byteBudget: byteBudget,
+            onAttempt: onAttempt,
+            onProgress: onProgress
+        )
+    }
 
-        let budget = byteBudget ?? animatedByteBudget
+    /// Streaming animated encode: frames are pulled from `source` one at a time,
+    /// so the whole clip is never resident. The source is visited again for each
+    /// encode pass, which is what makes the size ladder memory-flat.
+    static func animatedSticker(
+        from source: AnimationFrameSource,
+        loopCount: Int = 0,
+        targetDuration: TimeInterval? = nil,
+        byteBudget: Int? = nil,
+        onAttempt: ((Int, Int, Float, Int) -> Void)? = nil,
+        onProgress: ((Double) -> Void)? = nil
+    ) -> Data? {
+        guard source.count >= 2 else { return nil }
 
-        #if DEBUG
-        logPreparedBudget(prepared, sourceBytes: sourceBytes)
-        #endif
+        let started = CFAbsoluteTimeGetCurrent()
+        let budget = min(max(byteBudget ?? animatedByteBudget, 0), Limits.maxAnimatedBytes)
+        let totalSeconds = min(max(targetDuration ?? source.totalDuration, 0), Limits.maxAnimationDuration)
+        let floorMs = Int((Limits.minFrameDuration * 1000).rounded())
+        let maxByFloor = max(2, Int((totalSeconds * 1000).rounded()) / max(1, floorMs))
+        let probeCount = min(source.count, maxByFloor)
+        guard probeCount >= 2 else { return nil }
 
         let loop = max(0, loopCount)
+        let plannedAttempts = 3
+        var throttle = ProgressThrottle(minimumInterval: 1.0 / 12.0)
 
-        // Candidate frame counts, most frames first (start capped at
-        // `maxLadderStart`), descending to the last-resort floor.
-        let candidateCounts = frameCandidateCounts(sourceCount: prepared.count)
-        guard !candidateCounts.isEmpty else { return nil }
-
-        // Pure policy: candidates descending, qualities ascending, a candidate is
-        // abandoned the moment its LOWEST quality overflows.
-        var ladder = EncodeLadder(frameCounts: candidateCounts, qualities: animatedQualities)
-
-        // Progress estimate: one probe per candidate plus a quality ramp at the
-        // winning candidate. `report` clamps below 1.0 regardless.
-        let plannedAttempts = max(1, candidateCounts.count + animatedQualities.count)
-        var attempt = 0
-        // Monotonic + rate-limited: per-frame/per-attempt reports are clamped so
-        // the bar never moves backwards, and intermediate frames inside the same
-        // ~50 ms window are dropped so we never flood the UI. The first report
-        // always goes through, so even a fast encode still ticks.
-        var accumulator = ProgressAccumulator()
-        var lastReport = CFAbsoluteTimeGetCurrent() - 1
-        func report(_ frameFraction: Double) {
-            let progress = (Double(attempt) + frameFraction) / Double(plannedAttempts)
-            let monotonic = accumulator.update(min(0.999, progress))
-            let now = CFAbsoluteTimeGetCurrent()
-            guard now - lastReport >= 1.0 / 20.0 else { return }
-            lastReport = now
-            onProgress?(monotonic)
+        func report(_ attempt: Int, _ fraction: Double) {
+            let overall = min(0.999, (Double(attempt - 1) + min(max(fraction, 0), 1)) / Double(plannedAttempts))
+            guard throttle.shouldReport(overall) else { return }
+            onProgress?(overall)
         }
 
-        #if DEBUG
-        let started = CFAbsoluteTimeGetCurrent()
-        #endif
-
-        /// Runs one native (or fallback) encode and reports whether it fits.
-        func runAttempt(frameCount: Int, quality: Float) -> (data: Data?, fit: Bool, ms: Double) {
-            let candidate = resample(prepared, to: frameCount)
-            let durations = targetMilliseconds(candidate, targetDuration: targetDuration)
-            let images = candidate.map(\.image)
-            // Method 0 is a speed PROBE only: it is used for the q15 probe on
-            // large candidates (which usually fail and are abandoned). The
-            // quality ramp — and therefore the returned payload — always uses
-            // method 2.
-            let isProbe = quality == animatedQualities.first
-            let method = (isProbe && frameCount >= fastMethodFrameThreshold)
-                ? animatedFastMethod
-                : animatedMethod
+        func runAttempt(_ index: Int, frameCount: Int, quality: Float) -> Data? {
+            let indices = resampleIndices(sourceCount: source.count, count: frameCount)
+            let durations = milliseconds(
+                source: source,
+                indices: indices,
+                targetDuration: targetDuration,
+                resampled: frameCount < source.count
+            )
+            guard !indices.isEmpty, indices.count == durations.count else { return nil }
             let options = WebPAnimationEncoder.Options(
                 quality: quality,
-                method: method,
-                keyframeInterval: 10,
-                loopCount: loop,
-                minimizeSize: false
-            )
-            let attemptStarted = CFAbsoluteTimeGetCurrent()
-            let native = WebPAnimationEncoder.encode(
-                frames: images,
-                durationsMs: durations,
-                options: options,
-                onProgress: report
-            )
-            // The per-frame static fallback has no inter-frame compression and is
-            // orders of magnitude slower on many frames (a 120-frame fallback is
-            // the suspected 40 s outlier). Only run it for small candidates; a
-            // large candidate whose native encode failed is simply abandoned.
-            let data: Data?
-            if native == nil, frameCount <= fallbackFrameLimit {
-                Log.info(
-                    .encode,
-                    "webp native nil -> per-frame fallback frames=\(frameCount)"
-                )
-                data = encodeAnimatedFallback(
-                    images: images,
-                    durationsMs: durations,
-                    loopCount: loop,
-                    quality: Double(quality) / 100.0
-                )
-            } else {
-                data = native
-            }
-            // Per-attempt tick: report the completed attempt even when the native
-            // encoder bailed before its first per-frame callback.
-            report(1.0)
-            attempt += 1
-            // 480 KB target is below the 500 KB hard cap, so this also guarantees
-            // WhatsApp compliance.
-            let attemptMs = (CFAbsoluteTimeGetCurrent() - attemptStarted) * 1000
-            let fit = data.map { $0.count <= budget } ?? false
-            Log.timing(
-                .encode,
-                "webp ladder q=\(Int(quality)) method=\(method) frames=\(images.count) bytes=\(data?.count ?? 0) fit=\(fit)",
-                ms: attemptMs
-            )
-            return (data, fit, attemptMs)
-        }
-
-        // The last encode that fit — always the winner, since a candidate is only
-        // abandoned before any fit and the first candidate with a fit always wins.
-        var bestData: Data?
-        var bestMs: Double = 0
-        var action = ladder.start()
-        ladderLoop: while true {
-            // Abort promptly on cancellation; a thrown CancellationError upstream
-            // is treated by the UI as a silent cancel, so returning nil is safe.
-            if Task.isCancelled { return nil }
-            switch action {
-            case .exhausted:
-                break ladderLoop
-            case .win(let frameCount, let quality):
-                guard let data = bestData else { return nil }
-                Log.timing(
-                    .encode,
-                    "webp ladder WON q=\(Int(quality)) frames=\(frameCount) bytes=\(data.count)",
-                    ms: bestMs
-                )
-                #if DEBUG
-                let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
-                print(String(
-                    format: "[StickerEncoder] animated total %.0fms: %d frames q=%d -> %d bytes",
-                    ms, frameCount, Int(quality), data.count
-                ))
-                #endif
-                onProgress?(1.0)
-                return data
-            case .encode(let frameCount, let quality):
-                let result = runAttempt(frameCount: frameCount, quality: quality)
-                if result.fit {
-                    bestData = result.data
-                    bestMs = result.ms
-                }
-                action = ladder.advance(fit: result.fit)
-            }
-        }
-
-        // Nothing in the ladder fit. Last resort: ONE slow `minimize_size` encode
-        // at the smallest candidate and lowest quality — never a slow ladder.
-        if let smallest = candidateCounts.last, let lowest = animatedQualities.first {
-            let candidate = resample(prepared, to: smallest)
-            let images = candidate.map(\.image)
-            let durations = targetMilliseconds(candidate, targetDuration: targetDuration)
-            let options = WebPAnimationEncoder.Options(
-                quality: lowest,
                 method: animatedMethod,
                 keyframeInterval: 10,
                 loopCount: loop,
-                minimizeSize: true
+                minimizeSize: false,
+                threadLevel: 1
             )
+            guard let writer = WebPAnimationEncoder.Writer(
+                width: Limits.canvas,
+                height: Limits.canvas,
+                options: options
+            ) else { return nil }
+
+            var cursor = 0
             let attemptStarted = CFAbsoluteTimeGetCurrent()
-            let native = WebPAnimationEncoder.encode(
-                frames: images,
-                durationsMs: durations,
-                options: options,
-                onProgress: report
-            )
-            if let native, native.count <= budget {
-                Log.timing(
-                    .encode,
-                    "webp ladder WON (minimize) q=\(Int(lowest)) frames=\(images.count) bytes=\(native.count)",
-                    ms: (CFAbsoluteTimeGetCurrent() - attemptStarted) * 1000
-                )
-                onProgress?(1.0)
-                return native
+            do {
+                try source.visit(indices: indices) { _, frame in
+                    if Task.isCancelled { throw CancellationError() }
+                    guard cursor < durations.count,
+                          let canvas = canvasFrame(frame),
+                          writer.add(canvas, durationMs: durations[cursor]) else {
+                        throw EncodeFailure.failed
+                    }
+                    cursor += 1
+                    report(index, Double(cursor) / Double(indices.count))
+                }
+            } catch {
+                return nil
             }
-            // Safety net: the native last-resort failed. Run the per-frame static
-            // fallback ONCE on the smallest candidate so creation never regresses
-            // to "no sticker" when a payload is possible. Bounded to this call;
-            // if it also fails the contract is a clean nil.
-            let fallbackStarted = CFAbsoluteTimeGetCurrent()
-            if let data = encodeAnimatedFallback(
-                images: images,
-                durationsMs: durations,
-                loopCount: loop,
-                quality: Double(lowest) / 100.0
-            ), data.count <= budget {
-                Log.timing(
-                    .encode,
-                    "webp ladder WON (fallback) q=\(Int(lowest)) frames=\(images.count) bytes=\(data.count)",
-                    ms: (CFAbsoluteTimeGetCurrent() - fallbackStarted) * 1000
-                )
-                onProgress?(1.0)
-                return data
+            guard cursor == indices.count, let data = writer.finish() else { return nil }
+            let fit = data.count <= budget
+            Log.timing(
+                .encode,
+                "webp q=\(Int(quality)) frames=\(indices.count) bytes=\(data.count) fit=\(fit)",
+                ms: (CFAbsoluteTimeGetCurrent() - attemptStarted) * 1000
+            )
+            onAttempt?(index, indices.count, quality, data.count)
+            return data
+        }
+
+        func succeeded(_ data: Data, attempts: Int) -> Data {
+            Log.timing(
+                .encode,
+                "webp WON attempts=\(attempts) bytes=\(data.count)",
+                ms: (CFAbsoluteTimeGetCurrent() - started) * 1000
+            )
+            onProgress?(1.0)
+            return data
+        }
+
+        var attempts = 1
+        var currentCount = probeCount
+        guard var data = runAttempt(attempts, frameCount: currentCount, quality: animatedProbeQuality) else {
+            return nil
+        }
+        if data.count <= budget {
+            return succeeded(data, attempts: attempts)
+        }
+
+        // Re-encode once at the predicted frame count.
+        let fitted = fittedFrameCount(
+            currentCount: currentCount,
+            encodedBytes: data.count,
+            budget: budget
+        )
+        if fitted < currentCount, let second = runAttempt(attempts + 1, frameCount: fitted, quality: animatedProbeQuality) {
+            attempts += 1
+            currentCount = fitted
+            data = second
+            if data.count <= budget {
+                return succeeded(data, attempts: attempts)
             }
         }
 
-        #if DEBUG
-        let ms = (CFAbsoluteTimeGetCurrent() - started) * 1000
-        print("[StickerEncoder] animated failed after \(Int(ms.rounded()))ms (exhausted frame + quality ladder)")
-        #endif
-        Log.info(.encode, "webp ladder exhausted without a payload")
+        // Still over: step quality down on the current frame set.
+        attempts += 1
+        guard let lower = runAttempt(attempts, frameCount: currentCount, quality: animatedFallbackQuality) else {
+            return nil
+        }
+        data = lower
+        if data.count <= budget {
+            return succeeded(data, attempts: attempts)
+        }
+
+        // Last resort: smallest frame set at the lowest quality.
+        let emergencyCount = max(2, min(currentCount, minAnimatedFrames))
+        attempts += 1
+        if let emergency = runAttempt(attempts, frameCount: emergencyCount, quality: animatedEmergencyQuality),
+           emergency.count <= budget {
+            return succeeded(emergency, attempts: attempts)
+        }
+
+        Log.info(
+            .encode,
+            "webp size ladder exhausted: \(source.count) frames, \(data.count) bytes over \(budget)"
+        )
         // No `onProgress?(1.0)` here: a failed encode must never look finished.
-        // In-flight progress is capped at 0.999 by `report`; the thrown
-        // `Failure` in the caller drives the error UI.
         return nil
     }
 
@@ -352,39 +280,6 @@ enum StickerEncoder {
         return nil
     }
 
-    /// Fallback used only when the native C animated encoder returns nil.
-    ///
-    /// Reuses the previous per-frame static WebP path (no inter-frame
-    /// compression) so a libwebp failure degrades in size/speed but never in
-    /// correctness. Runs in its own autorelease pool. Durations carry the
-    /// sub-microsecond epsilon SDWebImageWebPCoder needs for exact
-    /// `int(duration * 1000)` truncation.
-    private static func encodeAnimatedFallback(
-        images: [UIImage],
-        durationsMs: [Int],
-        loopCount: Int,
-        quality: Double
-    ) -> Data? {
-        let sdFrames = zip(images, durationsMs).map { image, ms in
-            SDImageFrame(image: image, duration: Double(ms) / 1000.0 + 1e-9)
-        }
-        let options: [SDImageCoderOption: Any] = [
-            .encodeCompressionQuality: quality,
-            .encodeWebPMethod: fallbackMethod,
-            .encodeWebPPass: fallbackPass,
-            .encodeWebPThreadLevel: 1,
-            .encodeWebPAlphaQuality: 60
-        ]
-        return autoreleasepool { () -> Data? in
-            SDImageWebPCoder.shared.encodedData(
-                with: sdFrames,
-                loopCount: UInt(max(0, loopCount)),
-                format: .webP,
-                options: options
-            )
-        }
-    }
-
     // MARK: - Alpha fit
 
     /// Padding (in pixels) added around the detected subject before cropping, so
@@ -393,8 +288,7 @@ enum StickerEncoder {
 
     /// Alpha at or below this counts as transparent. Raised from 8 to 16 so the
     /// soft near-transparent halo Vision leaves around a subject does not extend
-    /// the fitted box (which would shrink the subject). A few noisy near-zero
-    /// samples still can't defeat the "fully transparent" test.
+    /// the fitted box (which would shrink the subject).
     private static let alphaThreshold: UInt8 = 16
 
     /// Bounding box of the non-transparent pixels, in top-left image coordinates
@@ -489,12 +383,6 @@ enum StickerEncoder {
     /// path) this returns `nil` immediately, without scanning the remaining
     /// frames — an opaque video costs one scan, not one per frame.
     ///
-    /// Bounds come from the (already mask-cleaned) frames. A box covering an
-    /// implausibly large fraction of the frame (> 50%) is a broken mask and is
-    /// dropped; a box far smaller than the median is a stray speck and is also
-    /// dropped. The upper guard cannot clip a legitimately growing subject (a
-    /// real subject stays well under half the canvas); a shrinking subject's
-    /// smaller boxes are covered by the union of its larger ones.
     /// ponytail: area heuristics, not connected-component analysis — swap in blob
     /// filtering if specks ever survive the mask threshold.
     static func alphaUnion(of images: [UIImage]) -> CGRect? {
@@ -527,8 +415,9 @@ enum StickerEncoder {
     /// floor and scales the whole animation down to the 10 s ceiling.
     ///
     /// A frame that is already a pixel-exact 512×512 upright canvas is reused
-    /// as-is (same `UIImage`), so it never allocates a second pixel set. Only
-    /// frames whose size or orientation actually differs are redrawn.
+    /// as-is (same `UIImage`), so it never allocates a second pixel set.
+    /// Kept as the test seam for the pass-through contract; the streaming
+    /// encoder prepares frames one at a time via `canvasFrame`.
     private static func prepare(_ frames: [Frame]) -> [Frame] {
         var prepared: [Frame] = []
         prepared.reserveCapacity(frames.count)
@@ -555,6 +444,23 @@ enum StickerEncoder {
         return prepared
     }
 
+    /// Prepares one frame on demand: pass-through when already canvas-ready,
+    /// otherwise an aspect-fit redraw. Used by the streaming encoder so no
+    /// second frame set is ever materialised.
+    private static func canvasFrame(_ frame: Frame) -> Frame? {
+        if isCanvasReady(frame.image) { return frame }
+        guard let canvas = autoreleasepool(invoking: { aspectFit(frame.image, in: canvasSize) }) else {
+            return nil
+        }
+        return Frame(image: canvas, duration: frame.duration)
+    }
+
+    /// Aspect-fits any image onto the 512 canvas. Exposed for the cut-out path,
+    /// which crops to a shared subject box and needs the same redraw.
+    static func canvasFit(_ image: UIImage) -> UIImage? {
+        aspectFit(image, in: canvasSize)
+    }
+
     /// True when `image` is already a pixel-exact 512×512 upright canvas, so the
     /// frame can be reused without a redraw. Requires a bitmap backing, since the
     /// redraw path is also what materialises a `cgImage` for exotic inputs.
@@ -571,90 +477,45 @@ enum StickerEncoder {
         prepare(frames)
     }
 
-    #if DEBUG
-    /// RGBA byte estimate for a frame set (`width × height × 4 bytes × count`).
-    private static func rgbaBytes(_ frames: [Frame]) -> Int {
-        frames.reduce(0) { total, frame in
-            let width = Int((frame.image.size.width * frame.image.scale).rounded())
-            let height = Int((frame.image.size.height * frame.image.scale).rounded())
-            return total + width * height * 4
-        }
-    }
-
-    /// Logs the prepared frame-set cost and the pre-release peak upper bound
-    /// (`source + prepared`; pass-through frames share pixels, so the real peak is
-    /// ≤ this) so device runs can confirm the single-set budget.
-    private static func logPreparedBudget(_ frames: [Frame], sourceBytes: Int) {
-        let preparedBytes = rgbaBytes(frames)
-        print(String(
-            format: "[StickerEncoder] prepared %d frames ≈ %.1f MB RGBA; peak ≤ %.1f MB (source %.1f + prepared)",
-            frames.count,
-            Double(preparedBytes) / 1_048_576,
-            Double(sourceBytes + preparedBytes) / 1_048_576,
-            Double(sourceBytes) / 1_048_576
-        ))
-    }
-    #endif
-
-    /// Frame durations as whole milliseconds. With a `targetDuration` the
-    /// millisecond values sum exactly to it (never below the 8 ms floor); without
-    /// one, each duration is truncated to milliseconds and clamped to the floor.
-    private static func targetMilliseconds(_ frames: [Frame], targetDuration: TimeInterval?) -> [Int] {
+    /// Whole-millisecond durations for one encode pass.
+    ///
+    /// With a `targetDuration` the total is distributed equally (trimmed clips).
+    /// Without one, a resampled pass uses the source's capped total equally,
+    /// while a full-length pass keeps each frame's own delay (GIFs), scaled down
+    /// when the clip exceeds 10 s. Every value respects the 8 ms floor.
+    private static func milliseconds(
+        source: AnimationFrameSource,
+        indices: [Int],
+        targetDuration: TimeInterval?,
+        resampled: Bool
+    ) -> [Int] {
         let floorMs = Int((Limits.minFrameDuration * 1000).rounded())
-        guard let targetDuration, !frames.isEmpty else {
-            return frames.map { max(floorMs, Int($0.duration * 1000 + 1e-6)) }
+        let count = indices.count
+        guard count > 0 else { return [] }
+
+        if let targetDuration {
+            let requested = Int((min(max(targetDuration, 0), Limits.maxAnimationDuration) * 1000).rounded())
+            return distribute(max(requested, count * floorMs), across: count)
         }
 
-        let count = frames.count
-        let floorTotal = count * floorMs
-        let requestedMs = Int((min(max(targetDuration, 0), Limits.maxAnimationDuration) * 1000).rounded())
-        let totalMs = max(requestedMs, floorTotal)
-        guard totalMs > 0 else { return Array(repeating: floorMs, count: count) }
+        if resampled {
+            let span = min(source.totalDuration, Limits.maxAnimationDuration)
+            let total = Int((max(0, span) * 1000).rounded())
+            return distribute(max(total, count * floorMs), across: count)
+        }
 
+        let raw = indices.map { max(0, source.duration(at: $0)) }
+        let total = raw.reduce(0, +)
+        let scale = total > Limits.maxAnimationDuration ? Limits.maxAnimationDuration / total : 1
+        return raw.map { max(floorMs, Int(($0 * scale * 1000).rounded())) }
+    }
+
+    /// Splits `totalMs` into `count` whole milliseconds that sum exactly.
+    private static func distribute(_ totalMs: Int, across count: Int) -> [Int] {
+        guard count > 0 else { return [] }
         let base = totalMs / count
         let remainder = totalMs % count
-        let result = (0..<count).map { base + ($0 < remainder ? 1 : 0) }
-        #if DEBUG
-        assert(result.reduce(0, +) == totalMs, "Animated frame durations must sum to the target")
-        #endif
-        return result
-    }
-
-    /// Absolute floor for the last-resort frame set. Preserving motion is worth
-    /// more than fitting a noisy clip, so the ladder never drops below this.
-    private static let minFramesLastResort = 8
-
-    /// Fixed rungs (below the capped start) the frame ladder descends through, so
-    /// a motion-heavy clip degrades in steps rather than jumping to a tiny set.
-    private static let lastResortRungs = [120, 90, 60, 45, 30, 20, 16]
-
-    /// Descending candidate frame counts for the size ladder. The start is capped
-    /// at `maxLadderStart` (a cut clip never begins at 220/240 frames), then the
-    /// list descends through `lastResortRungs` to `minFramesLastResort`. The source
-    /// count itself is always included, so a small clip is tried at full length.
-    /// Pure: no images — unit-testable.
-    static func frameCandidateCounts(sourceCount: Int) -> [Int] {
-        guard sourceCount >= 2 else { return [] }
-        let start = min(sourceCount, maxLadderStart)
-        var counts: Set<Int> = [start]
-        for rung in lastResortRungs where rung < start && rung >= minFramesLastResort {
-            counts.insert(rung)
-        }
-        if minFramesLastResort < start { counts.insert(minFramesLastResort) }
-        return counts.sorted(by: >)
-    }
-
-    /// Picks `count` evenly-spaced frames and spreads the total duration across
-    /// them, preserving the overall animation length.
-    private static func resample(_ frames: [Frame], to count: Int) -> [Frame] {
-        guard count >= 1, frames.count > count else { return frames }
-        let total = frames.reduce(0) { $0 + $1.duration }
-        let step = Double(frames.count) / Double(count)
-        let duration = total / Double(count)
-        return (0..<count).map { index in
-            let source = frames[min(frames.count - 1, Int(Double(index) * step))]
-            return Frame(image: source.image, duration: duration)
-        }
+        return (0..<count).map { base + ($0 < remainder ? 1 : 0) }
     }
 
     // MARK: - Drawing
@@ -686,84 +547,44 @@ enum StickerEncoder {
             source.draw(in: CGRect(origin: origin, size: drawSize))
         }
     }
+
+    private enum EncodeFailure: Error {
+        case failed
+    }
 }
 
-/// Pure encode-ladder policy: no images, no encoding — unit-testable.
+/// A re-iterable source of upright animation frames.
 ///
-/// Order: candidate frame counts DESCENDING (most frames first), qualities
-/// ASCENDING (lowest first). At each candidate the lowest quality is tried first;
-/// if even that overflows the budget, every higher quality would too, so the
-/// candidate is abandoned and the next, smaller candidate is tried. When the
-/// lowest quality fits, qualities ramp up while they fit and the highest fitting
-/// quality wins. The first candidate (most frames) with any fit wins, so motion
-/// is preserved at the best quality that fits.
-struct EncodeLadder {
-    enum Action: Equatable {
-        /// Encode `frameCount` frames at `quality`.
-        case encode(frameCount: Int, quality: Float)
-        /// `frameCount`/`quality` is the largest fitting rung: return it.
-        case win(frameCount: Int, quality: Float)
-        /// Nothing fit: fail cleanly.
-        case exhausted
+/// The animated encoder visits this once per encode pass, so a video-backed
+/// source can decode on demand instead of materialising the whole clip.
+protocol AnimationFrameSource {
+    var count: Int { get }
+    var totalDuration: TimeInterval { get }
+    func duration(at index: Int) -> TimeInterval
+    /// Visits the requested source indices in ascending order. May throw
+    /// `CancellationError` (or a decode failure) to abort the pass.
+    func visit(indices: [Int], _ body: (Int, Frame) throws -> Void) throws
+}
+
+/// In-memory source, used for GIFs and tests.
+struct ArrayFrameSource: AnimationFrameSource {
+    let frames: [Frame]
+
+    var count: Int { frames.count }
+
+    var totalDuration: TimeInterval {
+        frames.reduce(0) { $0 + max(0, $1.duration) }
     }
 
-    /// Candidate frame counts, most frames first.
-    let frameCounts: [Int]
-    /// Qualities to try at each candidate, lowest first.
-    let qualities: [Float]
-
-    private var candidateIndex = 0
-    private var qualityIndex = 0
-    private var started = false
-
-    init(frameCounts: [Int], qualities: [Float]) {
-        self.frameCounts = frameCounts
-        self.qualities = qualities
+    func duration(at index: Int) -> TimeInterval {
+        frames.indices.contains(index) ? frames[index].duration : 0
     }
 
-    /// The first encode to run, or `.exhausted` when there is nothing to try.
-    mutating func start() -> Action {
-        guard !started else { return .exhausted }
-        started = true
-        candidateIndex = 0
-        qualityIndex = 0
-        guard let count = frameCounts.first, let quality = qualities.first else {
-            return .exhausted
+    func visit(indices: [Int], _ body: (Int, Frame) throws -> Void) throws {
+        for index in indices where frames.indices.contains(index) {
+            if Task.isCancelled { throw CancellationError() }
+            try body(index, frames[index])
         }
-        return .encode(frameCount: count, quality: quality)
-    }
-
-    /// Records whether the last `.encode` fit the budget and returns the next
-    /// action.
-    mutating func advance(fit: Bool) -> Action {
-        guard started, candidateIndex < frameCounts.count, qualityIndex < qualities.count else {
-            return .exhausted
-        }
-        if !fit {
-            if qualityIndex == 0 {
-                // Lowest quality overflows: the whole candidate is impossible.
-                candidateIndex += 1
-                qualityIndex = 0
-                guard candidateIndex < frameCounts.count, let quality = qualities.first else {
-                    return .exhausted
-                }
-                return .encode(frameCount: frameCounts[candidateIndex], quality: quality)
-            }
-            // A higher quality overflowed: the previous one was the best fit.
-            return .win(
-                frameCount: frameCounts[candidateIndex],
-                quality: qualities[qualityIndex - 1]
-            )
-        }
-        // Fits: try the next-higher quality.
-        qualityIndex += 1
-        guard qualityIndex < qualities.count else {
-            return .win(
-                frameCount: frameCounts[candidateIndex],
-                quality: qualities[qualities.count - 1]
-            )
-        }
-        return .encode(frameCount: frameCounts[candidateIndex], quality: qualities[qualityIndex])
     }
 }
 
@@ -845,5 +666,29 @@ struct ProgressAccumulator {
     @discardableResult
     mutating func update(_ fraction: Double, in stage: Stage) -> Double {
         update(stage.lowerBound + stage.weight * min(max(fraction, 0), 1))
+    }
+}
+
+/// Coalesces progress callbacks so a per-frame producer never floods the UI
+/// (each UI update can hop to the main actor). Monotonic and time-throttled; the
+/// first value always goes through so even a fast job ticks.
+struct ProgressThrottle {
+    private let minimumInterval: TimeInterval
+    private var lastEmit: CFAbsoluteTime = 0
+    private var lastValue: Double = -1
+    private var started = false
+
+    init(minimumInterval: TimeInterval = 1.0 / 12.0) {
+        self.minimumInterval = minimumInterval
+    }
+
+    mutating func shouldReport(_ value: Double, force: Bool = false) -> Bool {
+        guard value >= lastValue else { return false }
+        let now = CFAbsoluteTimeGetCurrent()
+        guard force || !started || now - lastEmit >= minimumInterval else { return false }
+        started = true
+        lastEmit = now
+        lastValue = value
+        return true
     }
 }

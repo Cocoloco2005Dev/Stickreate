@@ -121,6 +121,37 @@ enum BackgroundRemover {
         }
     }
 
+    /// Union foreground mask only — no cut-out render, no per-instance masks.
+    ///
+    /// This is the video Intelligent Cut path: it skips the expensive masked
+    /// image and every individual instance mask that `extractSubject` builds, so
+    /// a per-frame pass only pays for one Vision request and one mask copy.
+    /// Synchronous on purpose: the caller runs up to four of these concurrently
+    /// on the global pool. Returns nil when Vision finds no subject or fails.
+    ///
+    /// Uses the shared `context` for the non-8-bit fallback; no pixel buffer pool
+    /// is needed because Vision hands back a mask buffer which is copied once.
+    static func unionMaskSync(from image: UIImage) -> CGImage? {
+        let upright = image.upNormalized() ?? image
+        guard let ciImage = CIImage(image: upright) else { return nil }
+
+        let request = VNGenerateForegroundInstanceMaskRequest()
+        let handler = VNImageRequestHandler(ciImage: ciImage, options: [:])
+        do {
+            try handler.perform([request])
+            guard let result = request.results?.first, !result.allInstances.isEmpty else {
+                return nil
+            }
+            let buffer = try result.generateScaledMaskForImage(
+                forInstances: result.allInstances,
+                from: handler
+            )
+            return makeMaskImage(from: buffer)
+        } catch {
+            return nil
+        }
+    }
+
     /// Wires Vision's progress handler into `progress` when the request supports
     /// it, and reports the initial `0`. Returns whether the handler was attached.
     @discardableResult

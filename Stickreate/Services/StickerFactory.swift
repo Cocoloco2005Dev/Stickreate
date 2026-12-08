@@ -5,6 +5,9 @@ import PhotosUI
 import UniformTypeIdentifiers
 import CoreImage
 import CoreImage.CIFilterBuiltins
+import ImageIO
+import SDWebImage
+import SDWebImageWebPCoder
 
 /// Orchestrates: picked item → frames/image → background removal → encode → StickerItem.
 enum StickerFactory {
@@ -25,7 +28,7 @@ enum StickerFactory {
         }
     }
 
-    /// Shared Core Image context for applying the single video mask to frames.
+    /// Shared Core Image context (CIContext is thread-safe) for applying a mask.
     private static let ciContext = CIContext()
 
     // MARK: - Encoding
@@ -34,7 +37,7 @@ enum StickerFactory {
     static func encodeStatic(
         _ image: UIImage,
         source: StickerSource? = nil,
-        expandToFill: Bool = SettingsStore.shared.expandCutoutToFill,
+        expandToFill: Bool = SettingsDefaults.expandCutoutToFill,
         onStage: ((StickerCreationStage) -> Void)? = nil
     ) throws -> StickerItem {
         // Static creation runs only the compression + saving stages, so it emits
@@ -84,14 +87,14 @@ enum StickerFactory {
 
     /// Builds an animated sticker from a trimmed video range.
     ///
-    /// `fps <= 0` lets the extractor choose a sane automatic rate. `cropRect`
-    /// is a normalized top-left rect applied to every frame before encoding
-    /// (`nil` = full frame). Background removal is opt-in (off by default) and
-    /// tracks motion with a Vision pass every `maskStride` frames.
+    /// Frames are decoded ONCE per encode pass by a single sequential
+    /// `AVAssetReader` and fed straight into libwebp, so the clip is never
+    /// materialised as an array. The size ladder usually runs two passes
+    /// (probe + predicted frame count), at most three.
     ///
-    /// `onProgress` (0...1, main queue): frame extraction when
-    /// `removeBackground == false`, otherwise the Vision pass + composite.
-    /// `onStage` reports real phases and `nil`-free completion (`.done` last).
+    /// `cropRect` is a normalized top-left rect applied to the video content.
+    /// Background removal is opt-in (off by default) and tracks motion with a
+    /// strided Vision pass run four requests at a time.
     static func makeAnimatedSticker(
         from draft: VideoDraft,
         range: ClosedRange<TimeInterval>,
@@ -102,110 +105,20 @@ enum StickerFactory {
         onProgress: ((Double) -> Void)? = nil,
         onStage: ((StickerCreationStage) -> Void)? = nil
     ) async throws -> StickerItem {
-        // Extraction occupies the first 0 → ~0.30 slice of the ONE overall bar.
-        // Its callbacks are delivered asynchronously, so once extraction returns we
-        // drop any late tick and snap to the slice end — a stale `.extracting`
-        // update must never arrive after cut/compress and pull the bar backwards.
-        var extraction = ProgressAccumulator()
-        var extracting = true
-        onStage?(.extracting(extraction.update(0, in: .extraction)))
-        let extracted = try await FrameExtractor.frames(
-            fromVideoAt: draft.url,
-            range: range,
-            fps: fps,
-            onProgress: { value in
-                guard extracting else { return }
-                onStage?(.extracting(extraction.update(value, in: .extraction)))
-                if !removeBackground { onProgress?(value) }
-            }
-        )
-        extracting = false
-        onStage?(.extracting(extraction.update(1, in: .extraction)))
-        let frames = cropRect.map { rect in
-            extracted.map { Frame(image: crop($0.image, to: rect), duration: $0.duration) }
-        } ?? extracted
-        // Pass the trimmed span so the encoder can make the integer-millisecond
-        // frame durations sum to exactly the requested length.
-        let span = max(0, range.upperBound - range.lowerBound)
+        let relay = ProgressRelay(onStage: onStage, onProgress: onProgress)
+        relay.update(0, in: .extraction, force: true)
+        let plan = try await FrameExtractor.videoPlan(for: draft, range: range, fps: fps)
+        relay.update(1, in: .extraction, force: true)
+
+        let base = VideoFrameSource(plan: plan, cropRect: cropRect)
         return try await makeAnimated(
-            from: frames,
+            from: base,
             removeBackground: removeBackground,
             source: source,
-            targetDuration: span,
-            onProgress: removeBackground ? onProgress : nil,
-            onStage: onStage
+            targetDuration: plan.duration,
+            expandToFill: SettingsDefaults.expandCutoutToFill,
+            relay: relay
         )
-    }
-
-    /// Crops a normalized (top-left) rect out of `image`, preserving duration.
-    private static func crop(_ image: UIImage, to rect: CGRect) -> UIImage {
-        let oriented = image.upNormalized() ?? image
-        guard let cgImage = oriented.cgImage else { return image }
-        let width = CGFloat(cgImage.width)
-        let height = CGFloat(cgImage.height)
-        let clamped = CGRect(
-            x: rect.minX * width,
-            y: rect.minY * height,
-            width: rect.width * width,
-            height: rect.height * height
-        ).intersection(CGRect(x: 0, y: 0, width: width, height: height))
-        guard !clamped.isEmpty, let cropped = cgImage.cropping(to: clamped.integral) else {
-            return image
-        }
-        return UIImage(cgImage: cropped)
-    }
-
-    /// Crops every frame to the union of their (padded) alpha bounds so a cut-out
-    /// subject fills the canvas uniformly — one shared box, so the animation never
-    /// jitters. No-ops unless the first frame reports transparency AND every frame
-    /// shares one pixel size (mixed-size GIF frames are left untouched). The crop
-    /// is applied in place so each source image is released as it is replaced.
-    private static func alphaFittedFrames(_ frames: [Frame]) -> [Frame] {
-        // Early-out on the common opaque path: one scan instead of one per frame.
-        guard let first = frames.first?.image,
-              StickerEncoder.alphaBounds(of: first) != nil else {
-            return frames
-        }
-        let size = pixelSize(of: first)
-        guard size.width > 0,
-              frames.allSatisfy({ pixelSize(of: $0.image) == size }),
-              let union = StickerEncoder.alphaUnion(of: frames.map(\.image)) else {
-            return frames
-        }
-        let padded = StickerEncoder.paddedCropRect(union, margin: StickerEncoder.alphaMargin, in: first)
-        var result = frames
-        for index in result.indices {
-            result[index] = Frame(
-                image: crop(result[index].image, toPixel: padded),
-                duration: result[index].duration
-            )
-        }
-        return result
-    }
-
-    /// Pixel dimensions of an upright image, independent of its point `scale`.
-    private static func pixelSize(of image: UIImage) -> CGSize {
-        let oriented = image.upNormalized() ?? image
-        guard let cgImage = oriented.cgImage else { return .zero }
-        return CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
-    }
-
-    /// Crops `image` to a top-left pixel rect, clamped to the image bounds.
-    private static func crop(_ image: UIImage, toPixel rect: CGRect) -> UIImage {
-        let oriented = image.upNormalized() ?? image
-        guard let cgImage = oriented.cgImage else { return image }
-        let bounds = CGRect(
-            x: 0,
-            y: 0,
-            width: CGFloat(cgImage.width),
-            height: CGFloat(cgImage.height)
-        )
-        let clamped = rect.intersection(bounds).integral
-        guard clamped.width >= 1, clamped.height >= 1,
-              let cropped = cgImage.cropping(to: clamped) else {
-            return image
-        }
-        return UIImage(cgImage: cropped)
     }
 
     /// Rebuilds an animated sticker from a stored GIF source, untrimmed.
@@ -225,12 +138,8 @@ enum StickerFactory {
     /// Builds an animated sticker from a stored GIF with user-chosen trim, crop
     /// and background — the editable counterpart of `fromGIFSource:`.
     ///
-    /// Unlike video, GIF frames are already in memory after decoding, so the
-    /// trim keeps only the frames whose on-screen interval overlaps `range`
-    /// (using their real delays) and passes `targetDuration = range length` to
-    /// the shared sink, making the trimmed length exact. `cropRect` is a
-    /// normalized top-left rect applied to every frame, same convention as
-    /// video. `removeBackground` reuses the shared Vision path.
+    /// GIF frames are decoded on the fly and then re-encoded from memory; the
+    /// trim keeps only the frames whose on-screen interval overlaps `range`.
     static func makeAnimatedSticker(
         fromGIF source: StickerSource,
         range: ClosedRange<TimeInterval>?,
@@ -243,12 +152,56 @@ enum StickerFactory {
         guard let data = try? Data(contentsOf: StickerSourceStore.url(for: source)) else {
             throw Failure.empty
         }
-        // GIF decode is coarse (no per-frame callback): two ticks across the
-        // extraction slice of the ONE overall bar.
-        var extraction = ProgressAccumulator()
-        onStage?(.extracting(extraction.update(0, in: .extraction)))
-        let all = try FrameExtractor.frames(fromGIF: data, maxFrames: 80)
-        onStage?(.extracting(extraction.update(1, in: .extraction)))
+        let relay = ProgressRelay(onStage: onStage, onProgress: onProgress)
+        relay.update(0, in: .extraction, force: true)
+        let all = try await FrameExtractor.framesAsync(fromGIF: data, maxFrames: 80)
+        return try await makeGIFSticker(
+            source: source,
+            all: all,
+            range: range,
+            cropRect: cropRect,
+            removeBackground: removeBackground,
+            expandToFill: SettingsDefaults.expandCutoutToFill,
+            relay: relay
+        )
+    }
+
+    /// Builds an animated sticker from GIF frames the caller already decoded, so
+    /// the editor never decodes (and holds) the GIF twice.
+    static func makeAnimatedSticker(
+        fromGIF source: StickerSource,
+        frames all: [Frame],
+        range: ClosedRange<TimeInterval>?,
+        cropRect: CGRect?,
+        removeBackground: Bool,
+        onProgress: ((Double) -> Void)? = nil,
+        onStage: ((StickerCreationStage) -> Void)? = nil
+    ) async throws -> StickerItem {
+        guard case .gif = source else { throw Failure.unsupported }
+        guard !all.isEmpty else { throw Failure.empty }
+        let relay = ProgressRelay(onStage: onStage, onProgress: onProgress)
+        return try await makeGIFSticker(
+            source: source,
+            all: all,
+            range: range,
+            cropRect: cropRect,
+            removeBackground: removeBackground,
+            expandToFill: SettingsDefaults.expandCutoutToFill,
+            relay: relay
+        )
+    }
+
+    private static func makeGIFSticker(
+        source: StickerSource,
+        all: [Frame],
+        range: ClosedRange<TimeInterval>?,
+        cropRect: CGRect?,
+        removeBackground: Bool,
+        expandToFill: Bool,
+        relay: ProgressRelay
+    ) async throws -> StickerItem {
+        guard !all.isEmpty else { throw Failure.empty }
+        relay.update(1, in: .extraction, force: true)
 
         let trimmed: [Frame]
         let targetDuration: TimeInterval?
@@ -274,13 +227,17 @@ enum StickerFactory {
             trimmed.map { Frame(image: crop($0.image, to: rect), duration: $0.duration) }
         } ?? trimmed
 
+        // The non-cut transparent-GIF case still auto-fits to the subject; the
+        // cut-out path derives its shared box from the masks instead.
+        let prepared = (expandToFill && !removeBackground) ? alphaFittedFrames(cropped) : cropped
+
         return try await makeAnimated(
-            from: cropped,
+            from: ArrayFrameSource(frames: prepared),
             removeBackground: removeBackground,
             source: source,
             targetDuration: targetDuration,
-            onProgress: onProgress,
-            onStage: onStage
+            expandToFill: expandToFill,
+            relay: relay
         )
     }
 
@@ -324,86 +281,78 @@ enum StickerFactory {
     }
 
     private static func makeAnimated(
-        from frames: [Frame],
+        from base: AnimationFrameSource,
         removeBackground: Bool,
         source: StickerSource?,
-        targetDuration: TimeInterval? = nil,
-        expandToFill: Bool = SettingsStore.shared.expandCutoutToFill,
-        onProgress: ((Double) -> Void)? = nil,
-        onStage: ((StickerCreationStage) -> Void)? = nil
+        targetDuration: TimeInterval?,
+        expandToFill: Bool,
+        relay: ProgressRelay
     ) async throws -> StickerItem {
-        guard !frames.isEmpty else { throw Failure.empty }
-
+        guard base.count >= 2 else { throw Failure.empty }
         let creationStarted = CFAbsoluteTimeGetCurrent()
 
-        // ONE overall 0…1 accumulator across cut → compress (extraction already
-        // reported its 0 → ~0.30 slice), so the bar never resets or decreases.
-        var progress = ProgressAccumulator()
-
-        // Only run Vision when explicitly asked. If the cutout fails entirely,
-        // keep the original frames for all.
-        let usable: [Frame]
+        var animated: AnimationFrameSource = base
         if removeBackground {
             let cutStarted = CFAbsoluteTimeGetCurrent()
-            usable = await cutOut(frames, onProgress: { value in
-                onStage?(.cutting(progress.update(value, in: .cut)))
-                onProgress?(value)
-            }) ?? frames
-            let cutMs = (CFAbsoluteTimeGetCurrent() - cutStarted) * 1000
-            Log.timing(.vision, "cut frames=\(frames.count)", ms: cutMs)
-            #if DEBUG
-            print(String(format: "[StickerFactory] vision %d frames in %.0fms", frames.count, cutMs))
-            #endif
-        } else {
-            usable = frames
-        }
-
-        // One shared alpha-fit box for the whole clip: a cut-out subject fills
-        // the canvas without per-frame scale jitter. No-op when opaque, and
-        // skipped entirely when the user keeps the subject's original framing.
-        let encoded: [Frame]
-        if expandToFill {
-            let fitStarted = CFAbsoluteTimeGetCurrent()
-            encoded = alphaFittedFrames(usable)
-            Log.timing(.vision, "alpha-fit frames=\(encoded.count)", ms: (CFAbsoluteTimeGetCurrent() - fitStarted) * 1000)
-        } else {
-            encoded = usable
-        }
-
-        // A cancelled creation must abort BEFORE the expensive encode, not just
-        // discard its result. The caller treats a thrown CancellationError as a
-        // silent cancel.
-        try Task.checkCancellation()
-
-        onStage?(.compressing(progress.update(0, in: .compression)))
-        #if DEBUG
-        let encodeStarted = CFAbsoluteTimeGetCurrent()
-        #endif
-        // Capture the preview source and count BEFORE encoding so `encoded` has no
-        // use after the encode call. In an optimized build ARC can then release
-        // the source frame set at that point, roughly halving the resident frame
-        // memory during the encode ladder. (Fully freeing it also needs the
-        // callers to stop holding their frames — tracked as a Phase 4b follow-up.)
-        guard let firstImage = encoded.first?.image else { throw Failure.empty }
-        let frameCount = encoded.count
-        guard let stickerData = StickerEncoder.animatedSticker(
-            from: encoded,
-            targetDuration: targetDuration,
-            // Compose the encoder's 0...1 fraction into the compression slice of
-            // the ONE overall bar (~0.65 → ~0.95); 1.0 stays reserved for `.done`.
-            onProgress: { fraction in
-                onStage?(.compressing(progress.update(fraction, in: .compression)))
+            // A cutout failure keeps the original frames for all.
+            if let cutout = await cutoutMasks(for: base, relay: relay) {
+                animated = MaskedFrameSource(
+                    base: base,
+                    cutout: cutout,
+                    stride: maskStride,
+                    expandToFill: expandToFill
+                )
             }
-        ),
-        let previewData = StickerEncoder.previewPNG(from: firstImage, size: 512) else {
+            Log.timing(
+                .vision,
+                "cut frames=\(base.count)",
+                ms: (CFAbsoluteTimeGetCurrent() - cutStarted) * 1000
+            )
+        }
+
+        // A cancelled creation must abort BEFORE the expensive encode.
+        try Task.checkCancellation()
+        relay.update(0, in: .compression, force: true)
+
+        // The encode runs off the main actor; frames stream from the source, so
+        // the main thread stays responsive and no frame set is resident.
+        let frameSource = animated
+        let encodeTask = Task.detached(priority: .userInitiated) { () -> Data? in
+            StickerEncoder.animatedSticker(
+                from: frameSource,
+                targetDuration: targetDuration,
+                onProgress: { relay.update($0, in: .compression) }
+            )
+        }
+        let stickerData = await withTaskCancellationHandler {
+            await encodeTask.value
+        } onCancel: {
+            encodeTask.cancel()
+        }
+        if Task.isCancelled {
+            relay.close()
+            throw CancellationError()
+        }
+        guard let stickerData else {
+            relay.close()
             throw Failure.failed("Couldn't encode this animated sticker.")
         }
-        #if DEBUG
-        let encodeMs = (CFAbsoluteTimeGetCurrent() - encodeStarted) * 1000
-        print(String(format: "[StickerFactory] encode %d frames in %.0fms (%d bytes)", frameCount, encodeMs, stickerData.count))
-        #endif
-        // `.done` carries fraction 1.0 once the item (payload + preview) exists.
-        onStage?(.saving)
+
+        // Preview from the first fully processed (cut + cropped) frame.
+        var previewImage: UIImage?
+        try animated.visit(indices: [0]) { _, frame in previewImage = frame.image }
+        guard let previewImage,
+              let previewData = StickerEncoder.previewPNG(
+                from: previewImage,
+                size: CGFloat(Limits.canvas)
+              ) else {
+            relay.close()
+            throw Failure.failed("Couldn't encode this animated sticker.")
+        }
+
+        // Late compression ticks must not land after `.saving`/`.done`.
+        relay.close()
+        relay.sendTerminal(.saving)
         let item = StickerItem(
             kind: .animated,
             emojis: [],
@@ -411,31 +360,101 @@ enum StickerFactory {
             previewData: previewData,
             source: source
         )
-        onStage?(.done)
+        relay.sendTerminal(.done)
         Log.timing(
             .encode,
-            "animated creation total frames=\(frameCount) bytes=\(stickerData.count)",
+            "animated creation total frames=\(base.count) bytes=\(stickerData.count)",
             ms: (CFAbsoluteTimeGetCurrent() - creationStarted) * 1000
         )
         return item
     }
 
+    // MARK: - Frame sources
+
+    /// Video frames from a single sequential reader pass, optionally cropped to
+    /// a normalized rect of the video content before encoding.
+    private struct VideoFrameSource: AnimationFrameSource {
+        let plan: FrameExtractor.VideoFramePlan
+        let cropRect: CGRect?
+
+        var count: Int { plan.count }
+        var totalDuration: TimeInterval { plan.duration }
+
+        func duration(at index: Int) -> TimeInterval { plan.step }
+
+        func visit(indices: [Int], _ body: (Int, Frame) throws -> Void) throws {
+            try FrameExtractor.visit(plan: plan, indices: indices) { index, frame in
+                guard let cropRect else {
+                    try body(index, frame)
+                    return
+                }
+                let cropped = StickerFactory.crop(
+                    frame.image,
+                    contentRect: plan.placement.contentRect,
+                    to: cropRect
+                )
+                try body(index, Frame(image: cropped, duration: frame.duration))
+            }
+        }
+    }
+
+    /// Applies a per-anchor Vision mask (reused for its bucket) plus the shared
+    /// fill-crop, streaming frame by frame.
+    private struct MaskedFrameSource: AnimationFrameSource {
+        let base: AnimationFrameSource
+        let cutout: CutoutMasks
+        let stride: Int
+        let expandToFill: Bool
+
+        var count: Int { base.count }
+        var totalDuration: TimeInterval { base.totalDuration }
+
+        func duration(at index: Int) -> TimeInterval { base.duration(at: index) }
+
+        func visit(indices: [Int], _ body: (Int, Frame) throws -> Void) throws {
+            let assignment = StickerFactory.maskAssignments(
+                frameCount: base.count,
+                stride: stride,
+                successfulAnchors: cutout.anchors
+            )
+            try base.visit(indices: indices) { index, frame in
+                if Task.isCancelled { throw CancellationError() }
+                var image = frame.image
+                if index < assignment.count,
+                   let anchor = assignment[index],
+                   let mask = cutout.masks[anchor],
+                   let composited = StickerFactory.composite(image, through: mask) {
+                    image = composited
+                }
+                if expandToFill, let box = cutout.cropBox {
+                    image = StickerFactory.crop(image, to: box)
+                    if let fitted = StickerEncoder.canvasFit(image) { image = fitted }
+                }
+                try body(index, Frame(image: image, duration: frame.duration))
+            }
+        }
+    }
+
+    private struct CutoutMasks: @unchecked Sendable {
+        let masks: [Int: CGImage]
+        let anchors: [Int]
+        /// Normalized 0...1 crop box, or nil when no shared box is safe.
+        let cropBox: CGRect?
+    }
+
+    // MARK: - Intelligent Cut (video + GIF)
+
     /// Vision runs on every frame so the cut contour tracks motion exactly.
-    /// ponytail: per-frame Vision is the accuracy-maximising default; the small
-    /// 256 px mask input keeps it affordable. Raise N only if a device profile
-    /// shows the per-frame pass dominating.
+    /// The small 256 px mask input keeps it affordable, and four requests run
+    /// concurrently.
     private static let maskStride = 1
 
     /// Longest side of the image handed to Vision. The resulting mask is scaled
     /// back up by `composite`, which always runs at full frame resolution.
-    /// ponytail: a 256 px input is ~4× cheaper to segment than 512 px; it softens
-    /// mask edges. Drop the downscale if edge quality matters more than speed.
     private static let maskInputMaxDimension: CGFloat = 256
 
-    /// Watchdog backstop for the per-frame cut-out. Scaled with the frame count
-    /// (base + per-frame allowance) because every anchor runs its own Vision pass
-    /// and is followed by the sequential composite. Cancellable, and capped so a
-    /// true hang can never freeze the UI.
+    /// Watchdog backstop for the cut-out pass. Cancellable, and capped so a true
+    /// hang can never freeze the UI.
     private static let cutOutBaseTimeout: TimeInterval = 10
     private static let cutOutPerFrameTimeout: TimeInterval = 0.2
 
@@ -443,123 +462,170 @@ enum StickerFactory {
         cutOutBaseTimeout + cutOutPerFrameTimeout * Double(max(0, count))
     }
 
-    /// Applies a subject mask to every frame so the cutout follows motion: one
-    /// Vision pass per frame (per `maskStride`), with the nearest successful mask
-    /// reused after a failed pass. Never throws and never surfaces an error: if
-    /// Vision fails, finds no subject, times out, or the caller cancels, it
-    /// returns nil and the caller keeps the original frames.
-    ///
-    /// `onProgress` maps the anchor Vision passes and the per-frame composite
-    /// into `0...1`.
-    private static func cutOut(_ frames: [Frame], onProgress: ((Double) -> Void)? = nil) async -> [Frame]? {
-        guard !frames.isEmpty else { return nil }
-        let timeout = cutOutTimeout(forFrameCount: frames.count)
-        let work = CancellableCutout()
-        return await withTaskCancellationHandler {
-            await withCheckedContinuation { (continuation: CheckedContinuation<[Frame]?, Never>) in
-                let gate = ResumeOnce(continuation)
-                // Ignore progress once the race is decided, so a late/timed-out work
-                // task can't push stale `.cutting` updates after the fallback.
-                let progress: ((Double) -> Void)? = onProgress.map { forward in
-                    { value in if gate.isPending { forward(value) } }
+    /// Computes the union-mask-only cut pass in bounded concurrent batches.
+    /// Returns nil on failure, timeout, no subject or cancellation — the caller
+    /// then keeps the original frames.
+    private static func cutoutMasks(
+        for base: AnimationFrameSource,
+        relay: ProgressRelay
+    ) async -> CutoutMasks? {
+        guard base.count > 0 else { return nil }
+        let anchors = Array(stride(from: 0, to: base.count, by: maskStride))
+        guard !anchors.isEmpty else { return nil }
+        let collector = MaskCollector()
+
+        let work = Task.detached(priority: .userInitiated) { () -> CutoutMasks? in
+            do {
+                try base.visit(indices: anchors) { index, frame in
+                    if Task.isCancelled { throw CancellationError() }
+                    collector.add(index: index, frame: frame)
+                    relay.update(
+                        Double(collector.processed) / Double(anchors.count),
+                        in: .cut
+                    )
                 }
-                let task = Task.detached(priority: .userInitiated) { () -> [Frame]? in
-                    await computeCutout(frames, onProgress: progress)
-                }
-                work.store(task)
-                // Deliver the result if it finishes first; the watchdog resumes `nil`
-                // (original frames) and cancels the work if it doesn't. `gate` makes
-                // the race safe: the continuation is resumed exactly once.
-                let watchdog = Task {
-                    try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
-                    task.cancel()
-                    gate.resume(nil)
-                }
-                Task {
-                    gate.resume(await task.value)
-                    watchdog.cancel()
-                }
+            } catch {
+                return nil
             }
+            let result = collector.result()
+            if result != nil { relay.update(1, in: .cut, force: true) }
+            return result
+        }
+
+        let timeout = cutOutTimeout(forFrameCount: base.count)
+        let result = await withTaskCancellationHandler {
+            await race(work: work, timeout: timeout)
         } onCancel: {
-            // Forward the CALLER's cancellation to the detached cut so Intelligent
-            // Cut stops promptly when the user taps Cancel.
             work.cancel()
+        }
+        if result != nil { relay.update(1, in: .cut, force: true) }
+        return result
+    }
+
+    /// Races the work task against a timeout. The first result wins; the loser
+    /// is cancelled. `nil` (timeout or no subject) makes the caller fall back to
+    /// the untouched frames. The continuation is resumed exactly once, so the
+    /// watchdog can never double-resume.
+    private static func race(
+        work: Task<CutoutMasks?, Never>,
+        timeout: TimeInterval
+    ) async -> CutoutMasks? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<CutoutMasks?, Never>) in
+            let gate = CutoutRace(continuation)
+            let watchdog = Task {
+                let nanoseconds = UInt64(max(0.1, timeout) * 1_000_000_000)
+                try? await Task.sleep(nanoseconds: nanoseconds)
+                if Task.isCancelled { return }
+                work.cancel()
+                gate.resume(nil)
+            }
+            Task {
+                gate.resume(await work.value)
+                work.cancel()
+                watchdog.cancel()
+            }
         }
     }
 
-    /// Computes a subject mask every `maskStride` frames and composites each
-    /// frame through the nearest successful mask, so the contour tracks motion
-    /// instead of freezing one frame's silhouette.
-    ///
-    /// Returns nil (no cut) when Vision finds a subject on fewer than two anchors
-    /// (i.e. essentially every pass failed), or when the work is cancelled — the
-    /// caller then keeps the original frames. A frame whose anchor pass failed
-    /// reuses the previous mask only for a bounded run (see `maskAssignments`),
-    /// so a vanished subject stops being painted instead of lingering as a ghost.
-    private static func computeCutout(_ frames: [Frame], onProgress: ((Double) -> Void)?) async -> [Frame]? {
-        guard !frames.isEmpty else { return nil }
+    /// Resumes a continuation at most once, so the work task and the watchdog can
+    /// race without a double-resume crash.
+    private final class CutoutRace: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<CutoutMasks?, Never>?
 
-        // Anchor indices: 0, maskStride, 2*maskStride, …
-        var anchors: [Int] = []
-        var anchorIndex = 0
-        while anchorIndex < frames.count {
-            anchors.append(anchorIndex)
-            anchorIndex += maskStride
+        init(_ continuation: CheckedContinuation<CutoutMasks?, Never>) {
+            self.continuation = continuation
         }
 
-        // Phase 1: one Vision pass per anchor. Progress covers the first half.
-        var masksByAnchor: [Int: CGImage] = [:]
-        var successfulAnchors: [Int] = []
-        for (position, anchor) in anchors.enumerated() {
-            if Task.isCancelled { return nil }
-            onProgress?(0.5 * Double(position) / Double(anchors.count))
-            let input = frames[anchor].image.scaled(toMaxDimension: maskInputMaxDimension)
-            guard let extraction = try? await BackgroundRemover.extractSubject(from: input),
-                  !extraction.instances.isEmpty else {
-                continue
+        func resume(_ value: CutoutMasks?) {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume(returning: value)
+        }
+    }
+
+    /// Collects masks in batches of four frames and runs the Vision requests
+    /// concurrently (`DispatchQueue.concurrentPerform`), keeping at most four
+    /// frames in flight.
+    private final class MaskCollector: @unchecked Sendable {
+        private let batchSize = 4
+        private var pending: [(index: Int, image: UIImage)] = []
+        private var masks: [Int: CGImage] = [:]
+        private var boxes: [CGRect] = []
+        private var maskSize: CGSize = .zero
+        private(set) var processed = 0
+
+        func add(index: Int, frame: Frame) {
+            pending.append((index, frame.image.scaled(toMaxDimension: maskInputMaxDimension)))
+            if pending.count >= batchSize { flush() }
+        }
+
+        func flush() {
+            guard !pending.isEmpty else { return }
+            let batch = pending
+            pending.removeAll(keepingCapacity: true)
+
+            let results = UnsafeMutablePointer<CGImage?>.allocate(capacity: batch.count)
+            results.initialize(repeating: nil, count: batch.count)
+            defer {
+                results.deinitialize(count: batch.count)
+                results.deallocate()
             }
-            // Clean the mask before it is ever composited: zero the faint
-            // near-transparent halo Vision leaves around the subject so it can't
-            // count as content and inflate the shared alpha-fit box.
-            masksByAnchor[anchor] = cleanedMask(extraction.mask) ?? extraction.mask
-            successfulAnchors.append(anchor)
-        }
+            DispatchQueue.concurrentPerform(iterations: batch.count) { offset in
+                if Task.isCancelled { return }
+                results[offset] = BackgroundRemover.unionMaskSync(from: batch[offset].image)
+            }
 
-        // No successful Vision pass at all: fall back to the untouched frames.
-        // A single success still cuts its own frames; `maskAssignments` bounds how
-        // far that mask is reused when later anchors fail, and does not smear it
-        // backwards across a long leading gap.
-        Log.info(
-            .vision,
-            "cut masks succeeded=\(successfulAnchors.count)/\(anchors.count) frames=\(frames.count)"
-        )
-        guard !successfulAnchors.isEmpty else { return nil }
-        onProgress?(0.5)
-
-        // Phase 2: composite each frame with its nearest successful mask.
-        let assignment = maskAssignments(
-            frameCount: frames.count,
-            stride: maskStride,
-            successfulAnchors: successfulAnchors
-        )
-        var result: [Frame] = []
-        result.reserveCapacity(frames.count)
-        let total = Double(frames.count)
-        for (index, frame) in frames.enumerated() {
-            if Task.isCancelled { return nil }
-            // Per-frame autoreleasepool: the composite allocates transient Core
-            // Image objects; this loop is now the long pole (up to ~240 frames).
-            let composited = autoreleasepool { () -> Frame in
-                if let anchor = assignment[index], let mask = masksByAnchor[anchor] {
-                    return Frame(image: composite(frame.image, through: mask) ?? frame.image, duration: frame.duration)
+            for offset in 0..<batch.count {
+                processed += 1
+                guard let mask = results[offset],
+                      let cleaned = StickerFactory.cleanedMask(mask),
+                      let box = StickerFactory.maskBounds(cleaned) else {
+                    continue
                 }
-                // No mask (no anchor succeeded) — leave the frame uncut.
-                return Frame(image: frame.image, duration: frame.duration)
+                masks[batch[offset].index] = cleaned
+                boxes.append(box)
+                maskSize = CGSize(width: cleaned.width, height: cleaned.height)
             }
-            result.append(composited)
-            onProgress?(0.5 + 0.5 * Double(index + 1) / total)
         }
-        return result
+
+        /// Masks plus one shared normalized crop box (when plausible).
+        func result() -> CutoutMasks? {
+            flush()
+            guard !masks.isEmpty, maskSize.width > 0, maskSize.height > 0 else {
+                return nil
+            }
+            return CutoutMasks(
+                masks: masks,
+                anchors: masks.keys.sorted(),
+                cropBox: sharedCropBox()
+            )
+        }
+
+        /// Union of the mask boxes, normalized and padded. Dropped when it covers
+        /// most of the frame (a broken mask must not zoom the whole picture).
+        private func sharedCropBox() -> CGRect? {
+            guard let first = boxes.first, maskSize.width > 0, maskSize.height > 0 else {
+                return nil
+            }
+            let union = boxes.dropFirst().reduce(first) { $0.union($1) }
+            let normalized = CGRect(
+                x: union.minX / maskSize.width,
+                y: union.minY / maskSize.height,
+                width: union.width / maskSize.width,
+                height: union.height / maskSize.height
+            )
+            let padded = normalized
+                .insetBy(dx: -0.02, dy: -0.02)
+                .intersection(CGRect(x: 0, y: 0, width: 1, height: 1))
+            guard !padded.isNull, padded.width > 0.02, padded.height > 0.02,
+                  padded.width * padded.height <= 0.5 else {
+                return nil
+            }
+            return padded
+        }
     }
 
     /// Max number of consecutive failed frames a stale mask may still be reused
@@ -673,10 +739,51 @@ enum StickerFactory {
         )
     }
 
+    /// Bounding box of the non-background pixels in a single-channel mask.
+    /// Used to derive the shared fill-crop without compositing every frame.
+    static func maskBounds(_ mask: CGImage, threshold: UInt8 = StickerFactory.maskThreshold) -> CGRect? {
+        let width = mask.width
+        let height = mask.height
+        guard width > 0, height > 0 else { return nil }
+        var pixels = [UInt8](repeating: 0, count: width * height)
+        let drawn = pixels.withUnsafeMutableBytes { raw -> Bool in
+            guard let context = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width,
+                space: CGColorSpaceCreateDeviceGray(),
+                bitmapInfo: CGImageAlphaInfo.none.rawValue
+            ) else { return false }
+            context.draw(mask, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+
+        var minX = width, minY = height, maxX = -1, maxY = -1
+        for y in 0..<height {
+            let row = y * width
+            for x in 0..<width where pixels[row + x] >= threshold {
+                if x < minX { minX = x }
+                if x > maxX { maxX = x }
+                if y < minY { minY = y }
+                if y > maxY { maxY = y }
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+        return CGRect(
+            x: minX,
+            y: minY,
+            width: maxX - minX + 1,
+            height: maxY - minY + 1
+        )
+    }
+
     /// Composites `image` through a single-channel grayscale `mask` (white =
     /// keep) onto a transparent background. The mask is scaled to the image
     /// extent if their pixel sizes differ.
-    private static func composite(_ image: UIImage, through mask: CGImage) -> UIImage? {
+    static func composite(_ image: UIImage, through mask: CGImage) -> UIImage? {
         guard let base = CIImage(image: image) else { return nil }
         var maskImage = CIImage(cgImage: mask)
         if maskImage.extent.width > 0, maskImage.extent.height > 0,
@@ -699,54 +806,249 @@ enum StickerFactory {
         return UIImage(cgImage: cgImage)
     }
 
-    /// Holds the detached cut-out task so the caller's cancellation can reach it.
-    /// Cancellation requested before the task is stored is remembered and applied
-    /// on `store`, closing the create/observe race.
-    private final class CancellableCutout: @unchecked Sendable {
-        private let lock = NSLock()
-        private var task: Task<[Frame]?, Never>?
-        private var cancelled = false
+    // MARK: - Cropping
 
-        func store(_ task: Task<[Frame]?, Never>) {
-            lock.lock()
-            let alreadyCancelled = cancelled
-            if !alreadyCancelled { self.task = task }
-            lock.unlock()
-            if alreadyCancelled { task.cancel() }
+    /// Crops a normalized (top-left) rect out of `image`, preserving duration.
+    static func crop(_ image: UIImage, to rect: CGRect) -> UIImage {
+        let oriented = image.upNormalized() ?? image
+        guard let cgImage = oriented.cgImage else { return image }
+        let width = CGFloat(cgImage.width)
+        let height = CGFloat(cgImage.height)
+        let clamped = CGRect(
+            x: rect.minX * width,
+            y: rect.minY * height,
+            width: rect.width * width,
+            height: rect.height * height
+        ).intersection(CGRect(x: 0, y: 0, width: width, height: height))
+        guard !clamped.isEmpty, let cropped = cgImage.cropping(to: clamped.integral) else {
+            return image
         }
-
-        func cancel() {
-            lock.lock()
-            cancelled = true
-            let task = self.task
-            lock.unlock()
-            task?.cancel()
-        }
+        return UIImage(cgImage: cropped)
     }
 
-    /// Resumes a continuation at most once, so the work task and the watchdog can
-    /// race without a double-resume crash.
-    private final class ResumeOnce {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<[Frame]?, Never>?
+    /// Crops a normalized (top-left) rect within the video content area of a
+    /// 512 canvas, ignoring the transparent letterbox around it.
+    static func crop(_ image: UIImage, contentRect: CGRect, to rect: CGRect) -> UIImage {
+        let oriented = image.upNormalized() ?? image
+        guard let cgImage = oriented.cgImage else { return image }
+        let bounds = CGRect(x: 0, y: 0, width: cgImage.width, height: cgImage.height)
+        let crop = CGRect(
+            x: contentRect.minX + rect.minX * contentRect.width,
+            y: contentRect.minY + rect.minY * contentRect.height,
+            width: rect.width * contentRect.width,
+            height: rect.height * contentRect.height
+        ).intersection(bounds).integral
+        guard crop.width >= 1, crop.height >= 1,
+              let cropped = cgImage.cropping(to: crop) else {
+            return image
+        }
+        return UIImage(cgImage: cropped)
+    }
 
-        init(_ continuation: CheckedContinuation<[Frame]?, Never>) {
-            self.continuation = continuation
+    /// Crops every frame to the union of their (padded) alpha bounds so a cut-out
+    /// subject fills the canvas uniformly — one shared box, so the animation never
+    /// jitters. No-ops unless the first frame reports transparency AND every frame
+    /// shares one pixel size (mixed-size GIF frames are left untouched). The crop
+    /// is applied in place so each source image is released as it is replaced.
+    private static func alphaFittedFrames(_ frames: [Frame]) -> [Frame] {
+        // Early-out on the common opaque path: one scan instead of one per frame.
+        guard let first = frames.first?.image,
+              StickerEncoder.alphaBounds(of: first) != nil else {
+            return frames
+        }
+        let size = pixelSize(of: first)
+        guard size.width > 0,
+              frames.allSatisfy({ pixelSize(of: $0.image) == size }),
+              let union = StickerEncoder.alphaUnion(of: frames.map(\.image)) else {
+            return frames
+        }
+        let padded = StickerEncoder.paddedCropRect(union, margin: StickerEncoder.alphaMargin, in: first)
+        var result = frames
+        for index in result.indices {
+            result[index] = Frame(
+                image: crop(result[index].image, toPixel: padded),
+                duration: result[index].duration
+            )
+        }
+        return result
+    }
+
+    /// Pixel dimensions of an upright image, independent of its point `scale`.
+    private static func pixelSize(of image: UIImage) -> CGSize {
+        let oriented = image.upNormalized() ?? image
+        guard let cgImage = oriented.cgImage else { return .zero }
+        return CGSize(width: CGFloat(cgImage.width), height: CGFloat(cgImage.height))
+    }
+
+    /// Crops `image` to a top-left pixel rect, clamped to the image bounds.
+    private static func crop(_ image: UIImage, toPixel rect: CGRect) -> UIImage {
+        let oriented = image.upNormalized() ?? image
+        guard let cgImage = oriented.cgImage else { return image }
+        let bounds = CGRect(
+            x: 0,
+            y: 0,
+            width: CGFloat(cgImage.width),
+            height: CGFloat(cgImage.height)
+        )
+        let clamped = rect.intersection(bounds).integral
+        guard clamped.width >= 1, clamped.height >= 1,
+              let cropped = cgImage.cropping(to: clamped) else {
+            return image
+        }
+        return UIImage(cgImage: cropped)
+    }
+
+    // MARK: - Fast previews
+
+    private static let previewCache: NSCache<NSNumber, UIImage> = {
+        let cache = NSCache<NSNumber, UIImage>()
+        cache.countLimit = 64
+        cache.totalCostLimit = 32 * 1024 * 1024
+        return cache
+    }()
+
+    /// Decodes a sticker payload (animated WebP) or preview PNG off the main
+    /// actor, downscaled and cached by payload hash. Animated WebP keeps its
+    /// frames (the caller's `SDAnimatedImageView` animates the result); static
+    /// PNG/WebP returns one image. Safe to call from any view body.
+    static func previewImage(from data: Data, maxPixelSize: CGFloat = 512) async -> UIImage? {
+        guard !data.isEmpty, maxPixelSize > 0 else { return nil }
+        let key = NSNumber(value: data.hashValue)
+        if let cached = previewCache.object(forKey: key) { return cached }
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            autoreleasepool { decodePreview(data, maxPixelSize: maxPixelSize) }
+        }.value
+        guard let image else { return nil }
+        previewCache.setObject(
+            image,
+            forKey: key,
+            cost: Int(maxPixelSize * maxPixelSize * 4)
+        )
+        return image
+    }
+
+    private static func decodePreview(_ data: Data, maxPixelSize: CGFloat) -> UIImage? {
+        if isWebP(data) {
+            return SDImageWebPCoder.shared.decodedImage(
+                with: data,
+                options: [
+                    .decodeThumbnailPixelSize: NSValue(
+                        cgSize: CGSize(width: maxPixelSize, height: maxPixelSize)
+                    ),
+                    .decodePreserveAspectRatio: true
+                ]
+            )
+        }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return nil
+        }
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: Int(maxPixelSize)
+        ]
+        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(
+            source,
+            0,
+            options as CFDictionary
+        ) else {
+            return nil
+        }
+        return UIImage(cgImage: cgImage)
+    }
+
+    private static func isWebP(_ data: Data) -> Bool {
+        guard data.count >= 12 else { return false }
+        let header = [UInt8](data.prefix(12))
+        return header[0] == 0x52 && header[1] == 0x49
+            && header[2] == 0x46 && header[3] == 0x46
+            && header[8] == 0x57 && header[9] == 0x45
+            && header[10] == 0x42 && header[11] == 0x50
+    }
+
+    // MARK: - Progress
+
+    /// Serialises stage fractions behind a lock, composes them with the ONE
+    /// overall accumulator and emits at most ~12 updates per second on the main
+    /// thread. This is what keeps a per-frame encoder from spawning a
+    /// main-actor Task per frame.
+    private final class ProgressRelay: @unchecked Sendable {
+        private let lock = NSLock()
+        private var accumulator = ProgressAccumulator()
+        private var lastEmit: CFAbsoluteTime = 0
+        private var active = true
+        private let onStage: ((StickerCreationStage) -> Void)?
+        private let onProgress: ((Double) -> Void)?
+
+        init(
+            onStage: ((StickerCreationStage) -> Void)?,
+            onProgress: ((Double) -> Void)?
+        ) {
+            self.onStage = onStage
+            self.onProgress = onProgress
         }
 
-        /// True until the continuation has been resumed.
-        var isPending: Bool {
+        var isActive: Bool {
             lock.lock()
             defer { lock.unlock() }
-            return continuation != nil
+            return active
         }
 
-        func resume(_ value: [Frame]?) {
+        func update(_ fraction: Double, in stage: ProgressAccumulator.Stage, force: Bool = false) {
             lock.lock()
-            let pending = continuation
-            continuation = nil
+            guard active else {
+                lock.unlock()
+                return
+            }
+            let value = accumulator.update(fraction, in: stage)
+            let now = CFAbsoluteTimeGetCurrent()
+            let emit = force || now - lastEmit >= 1.0 / 12.0
+            if emit { lastEmit = now }
             lock.unlock()
-            pending?.resume(returning: value)
+            guard emit else { return }
+            deliver(Self.stage(stage, value), progress: value)
+        }
+
+        /// Stops accepting stage updates; terminal `.saving`/`.done` go through
+        /// `sendTerminal` so a late compression tick can't overwrite them.
+        func close() {
+            lock.lock()
+            active = false
+            lock.unlock()
+        }
+
+        func sendTerminal(_ stage: StickerCreationStage) {
+            guard let onStage else { return }
+            Self.onMain { onStage(stage) }
+        }
+
+        private func deliver(_ stage: StickerCreationStage, progress: Double) {
+            guard onStage != nil || onProgress != nil else { return }
+            Self.onMain {
+                guard self.isActive else { return }
+                self.onStage?(stage)
+                self.onProgress?(progress)
+            }
+        }
+
+        private static func stage(
+            _ stage: ProgressAccumulator.Stage,
+            _ value: Double
+        ) -> StickerCreationStage {
+            switch stage {
+            case .extraction: .extracting(value)
+            case .cut: .cutting(value)
+            case .compression: .compressing(value)
+            case .saving: .saving
+            }
+        }
+
+        private static func onMain(_ body: @escaping () -> Void) {
+            if Thread.isMainThread {
+                body()
+            } else {
+                DispatchQueue.main.async(execute: body)
+            }
         }
     }
 
