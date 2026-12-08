@@ -141,6 +141,27 @@ final class SubjectMaskRendererTests: XCTestCase {
         XCTAssertEqual(pixels[topLeft], 255, "kept pixel should keep its red")
     }
 
+    func testCompositeAspectFitsNonSquareSource() {
+        let source = makeImage(width: 2, height: 1)
+        let output = MaskRenderer.composite(
+            source: source,
+            maskBytes: [255, 255],
+            gridWidth: 2,
+            gridHeight: 1,
+            output: CGSize(width: 4, height: 4)
+        )
+
+        XCTAssertNotNil(output)
+        guard let output else { return }
+        let pixels = rgba(output, width: 4, height: 4)
+        // 2:1 source in a 4x4 canvas fits as 4x2, centred: rows 0 and 3 are
+        // transparent letterbox, rows 1 and 2 are the image.
+        let topRowAlpha = pixels[0 * 4 + 3]
+        let fittedRowAlpha = pixels[(1 * 4 + 0) * 4 + 3]
+        XCTAssertEqual(topRowAlpha, 0)
+        XCTAssertEqual(fittedRowAlpha, 255)
+    }
+
     func testModelRenderProducesRequestedSize() {
         let source = makeImage(width: 8, height: 8)
         let model = SubjectMaskModel.fullImage(sourceImage: source, width: 8, height: 8)
