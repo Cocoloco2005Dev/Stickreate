@@ -1,43 +1,90 @@
 import SwiftUI
 
-/// Root shell. On iOS 26 the tab bar is a floating Liquid Glass element
-/// automatically — we only opt into the minimize-on-scroll behavior.
+// MARK: - Shell actions for child screens
+
+private struct OpenCreateTabKey: EnvironmentKey {
+    static var defaultValue: () -> Void { {} }
+}
+
+private struct ReplayWelcomeTourKey: EnvironmentKey {
+    static var defaultValue: () -> Void { {} }
+}
+
+extension EnvironmentValues {
+    /// Switches the shell to the Create tab.
+    var openCreateTab: () -> Void {
+        get { self[OpenCreateTabKey.self] }
+        set { self[OpenCreateTabKey.self] = newValue }
+    }
+
+    /// Presents the welcome sheet again (Settings > Help).
+    var replayWelcomeTour: () -> Void {
+        get { self[ReplayWelcomeTourKey.self] }
+        set { self[ReplayWelcomeTourKey.self] = newValue }
+    }
+}
+
+/// Root shell: three tabs (Packs, Create, Settings). On iOS 26 the tab bar is a
+/// floating Liquid Glass element automatically; we only opt into the
+/// minimize-on-scroll behavior.
 ///
-/// Also receives files shared/opened into the app (images, videos, GIFs, and
-/// `.stickreatepack` archives) via the document types declared in `project.yml`.
+/// Also receives files shared or opened into the app. Pack archives import into
+/// Packs; photos, videos and GIFs go to the Create queue and select that tab.
 struct RootView: View {
-    enum Section: Hashable {
+    enum AppTab: Hashable {
         case packs
+        case create
         case settings
     }
 
-    @State private var selection: Section = .packs
-    @State private var incoming: IncomingMedia?
-    @State private var importError: String?
+    @State private var selection: AppTab = .packs
     @State private var store = PackStore.shared
-    @State private var successPulse = 0
-    @State private var errorPulse = 0
-
-    /// Wrapper so `.sheet(item:)` can present a received media source.
-    private struct IncomingMedia: Identifiable {
-        let id = UUID()
-        let source: StickerSource
-    }
+    @State private var settings = SettingsStore.shared
+    @State private var feedback = ImportFeedback.shared
+    @State private var showWelcome = false
 
     var body: some View {
         TabView(selection: $selection) {
-            Tab("Packs", systemImage: "square.grid.2x2", value: Section.packs) {
+            Tab("Packs", systemImage: "square.grid.2x2", value: AppTab.packs) {
                 LibraryView()
             }
+            .accessibilityIdentifier(AccessibilityID.Tab.packs, isEnabled: true)
 
-            Tab("Settings", systemImage: "gearshape", value: Section.settings) {
+            Tab("Create", systemImage: "scissors", value: AppTab.create) {
+                CreateView()
+            }
+            .accessibilityIdentifier(AccessibilityID.Tab.create, isEnabled: true)
+
+            Tab("Settings", systemImage: "gearshape", value: AppTab.settings) {
                 NavigationStack {
                     SettingsView()
                 }
             }
+            .accessibilityIdentifier(AccessibilityID.Tab.settings, isEnabled: true)
+        }
+        .tabBarMinimizeBehavior(.onScrollDown)
+        .environment(\.openCreateTab, { selection = .create })
+        .environment(\.replayWelcomeTour, { showWelcome = true })
+        .haptic(.success, trigger: feedback.successPulse)
+        .haptic(.error, trigger: feedback.errorPulse)
+        .onOpenURL { url in
+            route([url])
+        }
+        .task {
+            // Show after launch has settled, never on top of the first frame.
+            guard !settings.hasSeenOnboarding else { return }
+            try? await Task.sleep(for: .milliseconds(600))
+            showWelcome = true
+        }
+        .sheet(isPresented: $showWelcome, onDismiss: {
+            settings.hasSeenOnboarding = true
+        }) {
+            WelcomeSheet {
+                selection = .create
+            }
         }
         .alert(
-            "Library problem",
+            "Library Problem",
             isPresented: Binding(
                 get: { store.persistenceError != nil },
                 set: { if !$0 { store.clearPersistenceError() } }
@@ -47,77 +94,30 @@ struct RootView: View {
         } message: {
             Text(store.persistenceError ?? "")
         }
-        .tabBarMinimizeBehavior(.onScrollDown)
-        .haptic(.success, trigger: successPulse)
-        .haptic(.error, trigger: errorPulse)
-        .onOpenURL { url in
-            handleIncoming(url)
-        }
-        .sheet(item: $incoming) { media in
-            ImportMediaSheet(source: media.source, store: PackStore.shared) {
-                incoming = nil
-            }
-        }
         .alert(
-            "Couldn't open that file",
+            "Couldn't Import",
             isPresented: Binding(
-                get: { importError != nil },
-                set: { if !$0 { importError = nil } }
+                get: { feedback.errorMessage != nil },
+                set: { if !$0 { feedback.errorMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) { importError = nil }
+            Button("OK", role: .cancel) { feedback.errorMessage = nil }
         } message: {
-            Text(importError ?? "")
+            Text(feedback.errorMessage ?? "")
         }
     }
 
-    private func handleIncoming(_ url: URL) {
-        let ext = url.pathExtension.lowercased()
-        if ext == PackArchive.fileExtension || ext == "stickreatepack" {
-            importPackArchive(url)
-            return
-        }
-
-        Task {
-            do {
-                let source = try await StickerSourceStore.importFile(at: url)
-                await MainActor.run {
-                    incoming = IncomingMedia(source: source)
-                    successPulse += 1
-                }
-            } catch {
-                await MainActor.run {
-                    importError = (error as? LocalizedError)?.errorDescription
-                        ?? error.localizedDescription
-                    errorPulse += 1
-                }
-            }
-        }
-    }
-
-    private func importPackArchive(_ url: URL) {
-        let accessed = url.startAccessingSecurityScopedResource()
+    /// Resolves incoming files to a tab plus a destination, never a detached
+    /// sheet over whatever the user is doing.
+    private func route(_ urls: [URL]) {
         Task { @MainActor in
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            do {
-                // Whole-archive read + unzip off the main actor; only the UI
-                // state update re-enters it.
-                let pack = try await Task.detached(priority: .userInitiated) {
-                    let data = try Data(contentsOf: url)
-                    return try PackArchive.importPack(from: data)
-                }.value
-                if PackStore.shared.importPack(pack) {
-                    SettingsStore.shared.refreshStorageSummary()
-                    selection = .packs
-                    successPulse += 1
-                } else {
-                    importError = "This pack couldn't be imported: it's empty, too large, or mixes sticker types."
-                    errorPulse += 1
-                }
-            } catch {
-                importError = (error as? LocalizedError)?.errorDescription
-                    ?? error.localizedDescription
-                errorPulse += 1
+            switch await ImportRouter.handle(urls, store: store) {
+            case .create:
+                selection = .create
+            case .packs:
+                selection = .packs
+            case nil:
+                break
             }
         }
     }
@@ -138,14 +138,3 @@ struct RootView: View {
     RootView()
         .dynamicTypeSize(.accessibility5)
 }
-
-#Preview("Small iPhone (SE)") {
-    RootView()
-        .frame(width: 375, height: 667)
-}
-
-#Preview("Large iPhone (Pro Max)") {
-    RootView()
-        .frame(width: 430, height: 932)
-}
-

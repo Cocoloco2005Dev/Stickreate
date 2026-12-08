@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 // ponytail: components take `String` (not LocalizedStringKey) so dynamic error
 // messages compose. When the String Catalog lands, switch to LocalizedStringKey
@@ -11,17 +12,20 @@ struct EmptyState<Actions: View>: View {
     private let symbol: String
     private let title: String
     private let message: String
+    private let identifier: String?
     private let actions: Actions
 
     init(
         symbol: String,
         title: String,
         message: String,
+        identifier: String? = nil,
         @ViewBuilder actions: () -> Actions
     ) {
         self.symbol = symbol
         self.title = title
         self.message = message
+        self.identifier = identifier
         self.actions = actions()
     }
 
@@ -34,13 +38,67 @@ struct EmptyState<Actions: View>: View {
             actions
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .optionalContainerIdentifier(identifier)
     }
 }
 
 extension EmptyState where Actions == EmptyView {
     /// Empty state with no action buttons.
-    init(symbol: String, title: String, message: String) {
-        self.init(symbol: symbol, title: title, message: message) { EmptyView() }
+    init(symbol: String, title: String, message: String, identifier: String? = nil) {
+        self.init(symbol: symbol, title: title, message: message, identifier: identifier) { EmptyView() }
+    }
+}
+
+extension View {
+    /// Identifies a container without hiding its children's own identifiers.
+    @ViewBuilder
+    func optionalContainerIdentifier(_ identifier: String?) -> some View {
+        if let identifier {
+            accessibilityElement(children: .contain)
+                .accessibilityIdentifier(identifier)
+        } else {
+            self
+        }
+    }
+}
+
+// MARK: - Transient banner
+
+private struct TransientBannerModifier: ViewModifier {
+    @Binding var message: String?
+    let identifier: String
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content
+            .overlay(alignment: .top) {
+                if let current = message {
+                    StatusBanner(title: current)
+                        .padding(.top, DS.Space.sm)
+                        .padding(.horizontal, DS.Space.lg)
+                        .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
+                        .accessibilityIdentifier(identifier)
+                        .task(id: current) {
+                            try? await Task.sleep(for: DS.Motion.confirmationHold)
+                            guard !Task.isCancelled else { return }
+                            message = nil
+                        }
+                }
+            }
+            .animation(reduceMotion ? nil : DS.Motion.standard, value: message)
+            .onChange(of: message) { _, newValue in
+                guard let newValue else { return }
+                UIAccessibility.post(notification: .announcement, argument: newValue)
+            }
+    }
+}
+
+extension View {
+    /// Shows `message` as a transient opaque banner at the top for about two
+    /// seconds, then clears it. Announces the text to VoiceOver.
+    func transientBanner(_ message: Binding<String?>, identifier: String) -> some View {
+        modifier(TransientBannerModifier(message: message, identifier: identifier))
     }
 }
 

@@ -47,8 +47,9 @@ struct StickerDropOverlay: View {
 
     var body: some View {
         ZStack {
+            // Opaque scrim: the drop highlight is content-layer, not glass.
             Rectangle()
-                .fill(.ultraThinMaterial)
+                .fill(DS.ColorRole.contentSurfaceRaised.opacity(0.96))
 
             RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
                 .strokeBorder(

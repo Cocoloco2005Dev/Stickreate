@@ -3,11 +3,12 @@ import XCTest
 
 /// Walks every top-level screen and attaches a named screenshot at each stop.
 ///
-/// No launch arguments are needed: the suite uses the accessibility labels the
-/// app already ships. Light/dark is not controlled here, because XCTest cannot
-/// change the simulator appearance; CI sets it with `simctl ui` and passes a
-/// prefix through `TEST_RUNNER_SCREENSHOT_MODE`, which xcodebuild forwards to
-/// this process as `SCREENSHOT_MODE`.
+/// Elements are addressed by accessibility identifier (spec section 10), never by
+/// English label, so the suite also runs in other languages. Light/dark is not
+/// controlled here, because XCTest cannot change the simulator appearance; CI
+/// sets it with `simctl ui` and passes a prefix through
+/// `TEST_RUNNER_SCREENSHOT_MODE`, which xcodebuild forwards to this process as
+/// `SCREENSHOT_MODE`.
 final class SmokeUITests: XCTestCase {
     private var app: XCUIApplication!
 
@@ -18,75 +19,72 @@ final class SmokeUITests: XCTestCase {
         continueAfterFailure = false
         app = XCUIApplication()
         app.launch()
-        dismissOnboarding()
     }
 
     func testSmokeEveryTopLevelScreen() throws {
-        XCTAssertTrue(tabButton("Packs").waitForExistence(timeout: 30), "tab bar never appeared")
+        XCTAssertTrue(element("tab.packs").waitForExistence(timeout: 30), "tab bar never appeared")
+        dismissOnboarding()
+        XCTAssertTrue(element("library.emptyState").waitForExistence(timeout: 15), "empty library never appeared")
         snap("01-library-empty")
 
-        openPackEditor()
-        snap("02-pack-editor-empty")
-
-        let addSticker = app.buttons["Add Sticker"].firstMatch
-        XCTAssertTrue(addSticker.waitForExistence(timeout: 15), "empty pack has no Add Sticker action")
-        addSticker.tap()
-
-        let addSheet = app.navigationBars["Add Stickers"]
-        XCTAssertTrue(addSheet.waitForExistence(timeout: 20), "add-sticker sheet did not appear")
-        snap("03-add-sticker-sheet")
-
-        addSheet.buttons["Cancel"].tap()
-        XCTAssertTrue(addSheet.waitForNonExistence(timeout: 15), "cancelling the sheet did not close it")
+        openNewPack()
+        snap("02-pack-detail-empty")
 
         backToLibrary()
-        snap("04-library-with-pack")
+        XCTAssertTrue(element("library.list").waitForExistence(timeout: 15), "library with a pack never appeared")
+        snap("03-library-with-pack")
 
-        tabButton("Settings").tap()
-        XCTAssertTrue(app.navigationBars["Settings"].waitForExistence(timeout: 20), "settings did not open")
+        element("tab.create").tap()
+        XCTAssertTrue(element("create.emptyState").waitForExistence(timeout: 20), "create tab did not open")
+        snap("04-create-empty")
+
+        element("tab.settings").tap()
+        XCTAssertTrue(element("settings.list").waitForExistence(timeout: 20), "settings did not open")
         snap("05-settings")
+
+        element("settings.diagnostics").tap()
+        XCTAssertTrue(app.navigationBars.element(boundBy: 0).waitForExistence(timeout: 10), "diagnostics did not open")
+        snap("06-diagnostics")
     }
 
     // MARK: - Navigation helpers
 
+    /// Looks an element up by identifier regardless of its accessibility type.
+    private func element(_ identifier: String) -> XCUIElement {
+        app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
     private func dismissOnboarding() {
-        let gotIt = app.buttons["Dismiss the welcome card"]
-        if gotIt.waitForExistence(timeout: 8) {
-            gotIt.tap()
+        let notNow = element("onboarding.notNow")
+        if notNow.waitForExistence(timeout: 8) {
+            notNow.tap()
+            XCTAssertTrue(notNow.waitForNonExistence(timeout: 10), "welcome sheet did not close")
         }
     }
 
-    /// Prefers the empty-state CTA (unambiguous) and falls back to the toolbar
-    /// menu when the library already has packs.
-    private func openPackEditor() {
-        let emptyCTA = app.buttons["New Pack"].firstMatch
-        if emptyCTA.exists && emptyCTA.isHittable {
-            emptyCTA.tap()
+    /// Prefers the empty-state action and falls back to the New menu when the
+    /// library already has packs.
+    private func openNewPack() {
+        let emptyAction = element("library.emptyState.primaryAction")
+        if emptyAction.exists && emptyAction.isHittable {
+            emptyAction.tap()
         } else {
-            let addMenu = app.buttons["Add packs or media"]
-            XCTAssertTrue(addMenu.waitForExistence(timeout: 15), "library toolbar has no Add menu")
-            addMenu.tap()
-            let newPack = app.buttons["New Pack"].firstMatch
+            let menu = element("library.newMenu")
+            XCTAssertTrue(menu.waitForExistence(timeout: 15), "library toolbar has no New menu")
+            menu.tap()
+            let newPack = element("library.newPack")
             XCTAssertTrue(newPack.waitForExistence(timeout: 10), "New Pack menu item missing")
             newPack.tap()
         }
-        XCTAssertTrue(app.navigationBars["Untitled Pack"].waitForExistence(timeout: 20), "pack editor did not open")
+        XCTAssertTrue(element("pack.emptyState").waitForExistence(timeout: 20), "pack detail did not open")
     }
 
+    /// The system back button is the first button in the navigation bar.
     private func backToLibrary() {
-        let bar = app.navigationBars["Untitled Pack"]
-        let labeledBack = bar.buttons["Sticker Packs"]
-        if labeledBack.exists {
-            labeledBack.tap()
-        } else {
-            bar.buttons.element(boundBy: 0).tap()
-        }
-        XCTAssertTrue(app.navigationBars["Sticker Packs"].waitForExistence(timeout: 15), "did not return to the library")
-    }
-
-    private func tabButton(_ name: String) -> XCUIElement {
-        let inBar = app.tabBars.buttons[name]
-        return inBar.exists ? inBar : app.buttons[name].firstMatch
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "pack detail has no back button")
+        back.tap()
+        XCTAssertTrue(element("library.newMenu").waitForExistence(timeout: 15), "did not return to the library")
     }
 
     // MARK: - Attachments

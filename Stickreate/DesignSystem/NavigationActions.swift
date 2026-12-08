@@ -2,58 +2,76 @@ import SwiftUI
 
 // MARK: - Standard navigation actions
 //
-// One rule for every screen with a navigation bar:
-//   • Leading  = Back (plain chevron, only when the screen steps back) OR Cancel.
-//     Never both, and never a hidden/custom back button (swipe-back keeps working).
-//   • Trailing = the single primary action, styled `.glassProminent`.
-//   • Bottom bars carry only secondary tools; empty-state CTAs are the one
-//     prominent action only when the content is empty.
+// One rule for every screen with a navigation bar, using the system toolbar
+// placements so iOS 26 picks the correct glass treatment on its own:
+//   - Back      = `.navigation`: replaces the system back button when a flow
+//                 steps back. Plain chevron, no custom background.
+//   - Cancel    = `.cancellationAction`: a plain text button.
+//   - Primary   = `.confirmationAction`: the one affirmative action. The system
+//                 gives it the prominent treatment; we never set a button style
+//                 inside a bar (no `.glassProminent`, no `.glass`).
 //
-// These three `ToolbarContent` values keep that rule identical everywhere.
+// Identifiers are optional so existing call sites keep compiling.
 
-/// Leading back affordance: a plain chevron. Use only for screens that step
-/// back within a flow (the first step dismisses). `label` is the VoiceOver name.
+private extension View {
+    @ViewBuilder
+    func optionalIdentifier(_ identifier: String?) -> some View {
+        if let identifier {
+            accessibilityIdentifier(identifier)
+        } else {
+            self
+        }
+    }
+}
+
+/// Leading back affordance for a step inside a flow. `label` is the VoiceOver
+/// name. The first step of a flow should use `CancelActionItem` instead.
 struct BackActionItem: ToolbarContent {
     let label: String
     var isDisabled: Bool = false
+    var identifier: String? = nil
     let action: () -> Void
 
     var body: some ToolbarContent {
-        ToolbarItem(placement: .cancellationAction) {
+        ToolbarItem(placement: .navigation) {
             Button(action: action) {
-                Image(systemName: "chevron.left")
-                    .fontWeight(.semibold)
+                Label(label, systemImage: "chevron.backward")
             }
+            .labelStyle(.iconOnly)
             .disabled(isDisabled)
             .accessibilityLabel(label)
+            .optionalIdentifier(identifier)
         }
     }
 }
 
-/// Leading dismiss for modal screens without internal steps.
+/// Leading dismiss for modal screens.
 struct CancelActionItem: ToolbarContent {
     var title: String = "Cancel"
     var isDisabled: Bool = false
+    var identifier: String? = nil
     let action: () -> Void
 
     var body: some ToolbarContent {
         ToolbarItem(placement: .cancellationAction) {
-            Button(title, action: action)
+            Button(title, role: .cancel, action: action)
                 .disabled(isDisabled)
+                .optionalIdentifier(identifier)
         }
     }
 }
 
-/// Trailing primary action. Exactly one per screen, always `.glassProminent`.
+/// Trailing primary action. At most one per screen.
 ///
-/// `systemImage` adds an icon so the action is recognizable. `iconOnly` collapses
-/// it to just that icon (with `title` kept as the accessibility label) so a
-/// crowded trailing bar never truncates the navigation title.
+/// `systemImage` adds an icon. `iconOnly` collapses it to that icon (with
+/// `title` kept as the accessibility label) so a crowded bar never truncates
+/// the navigation title.
 struct PrimaryActionItem: ToolbarContent {
     let title: String
     var systemImage: String? = nil
     var iconOnly: Bool = false
     var isDisabled: Bool = false
+    var identifier: String? = nil
     let action: () -> Void
 
     var body: some ToolbarContent {
@@ -69,9 +87,9 @@ struct PrimaryActionItem: ToolbarContent {
                     Text(title)
                 }
             }
-            .buttonStyle(.glassProminent)
             .disabled(isDisabled)
             .accessibilityLabel(title)
+            .optionalIdentifier(identifier)
         }
     }
 }

@@ -2,27 +2,18 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Pack library. Content layer — cards stay opaque and Liquid Glass lives in the
-/// navigation bar plus the single primary action of the empty state.
+/// Pack library (Packs tab root). One header, one grid. Cards are opaque
+/// content; Liquid Glass lives in the system navigation bar and tab bar.
 struct LibraryView: View {
     /// Shared with `RootView` so incoming media and the library see one store.
     @State private var store = PackStore.shared
-    @State private var settings = SettingsStore.shared
+    @State private var feedback = ImportFeedback.shared
+
     @State private var path: [UUID] = []
     @State private var searchText = ""
     @State private var folderFilter: FolderFilter = .all
+    @State private var sort: PackSort = .recent
     @State private var showingImporter = false
-    @State private var importedMedia: ImportedMedia?
-    /// Sources waiting for the destination-pack sheet, so a multi-item drop is
-    /// offered one at a time instead of silently dropping the extras.
-    @State private var mediaQueue: [StickerSource] = []
-    /// Total sticker count when the current import sheet was presented, used to
-    /// tell whether the sheet actually added the media.
-    @State private var presentedStickerBaseline = 0
-    @State private var isImportingMedia = false
-    @State private var showingImportedBanner = false
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var activeAlert: ActiveAlert?
     @State private var renameName = ""
@@ -30,35 +21,32 @@ struct LibraryView: View {
     @State private var exportTarget: StickerPack?
     @State private var shareItem: ShareItem?
 
-    @State private var successPulse = 0
-    @State private var errorPulse = 0
+    @Namespace private var zoomNamespace
+    @ScaledMetric(relativeTo: .body) private var cardMinimumWidth: CGFloat = 156
 
-    private let columns = [GridItem(.adaptive(minimum: 150), spacing: DS.Space.lg)]
-
-    /// Wrapper so `.sheet(item:)` can present a media source chosen from Files.
-    private struct ImportedMedia: Identifiable {
-        let id = UUID()
-        let source: StickerSource
-    }
-
-    /// One alert channel so manage actions and errors never fight, and always
-    /// anchor to the screen.
-    private enum ActiveAlert {
-        case importFailed(String)
-        case error(String)
-        case rename(StickerPack)
-        case deletePack(StickerPack)
-    }
-
-    private struct ShareItem: Identifiable {
-        let id = UUID()
-        let url: URL
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.openCreateTab) private var openCreateTab
 
     private enum FolderFilter: Hashable {
         case all
         case noFolder
         case folder(String)
+    }
+
+    private enum PackSort: String, CaseIterable, Identifiable {
+        case recent
+        case name
+        case size
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .recent: String(localized: "Recent")
+            case .name: String(localized: "Name")
+            case .size: String(localized: "Size")
+            }
+        }
     }
 
     private struct FolderGroup: Identifiable {
@@ -67,137 +55,101 @@ struct LibraryView: View {
         var id: String { title }
     }
 
+    private struct ShareItem: Identifiable {
+        let id = UUID()
+        let url: URL
+    }
+
+    /// One alert channel so manage actions and errors never fight.
+    private enum ActiveAlert {
+        case error(String)
+        case notReady(String)
+        case rename(StickerPack)
+        case deletePack(StickerPack)
+    }
+
+    // MARK: - Body
+
     var body: some View {
         NavigationStack(path: $path) {
-            VStack(spacing: 0) {
-                if !settings.hasSeenOnboarding {
-                    onboardingCard
-                        .padding(.horizontal, DS.Space.lg)
-                        .padding(.top, DS.Space.sm)
-                        .padding(.bottom, DS.Space.xs)
+            content
+                .background(DS.ColorRole.canvasBackground)
+                .navigationTitle("Packs")
+                .navigationSubtitle(summaryText)
+                .navigationDestination(for: UUID.self) { id in
+                    destination(for: id)
                 }
-
-                if showingImportedBanner {
-                    StatusBanner(title: "Pack imported")
-                        .padding(.horizontal, DS.Space.lg)
-                        .padding(.top, DS.Space.sm)
-                        .transition(.move(edge: .top).combined(with: .opacity))
+                .searchable(text: $searchText, prompt: "Search packs")
+                .searchToolbarBehavior(.minimize)
+                .toolbar { toolbarContent }
+                .fileImporter(
+                    isPresented: $showingImporter,
+                    allowedContentTypes: [.item],
+                    allowsMultipleSelection: true
+                ) { result in
+                    handleImporter(result)
                 }
-
-                mainContent
-            }
-            .animation(reduceMotion ? nil : DS.Motion.standard, value: showingImportedBanner)
-            .stickerDrop { sources in
-                enqueueMedia(sources)
-            } onError: { message in
-                presentError(message, as: .importFailed)
-            }
-            .navigationTitle("Sticker Packs")
-            .navigationDestination(for: UUID.self) { id in
-                PackEditorView(store: store, packID: id)
-            }
-            .searchable(text: $searchText, prompt: "Search packs")
-            .toolbar { toolbarContent }
-            .fileImporter(
-                isPresented: $showingImporter,
-                allowedContentTypes: [.image, .movie, .gif, .data],
-                allowsMultipleSelection: false
-            ) { result in
-                handleImport(result)
-            }
-            .sheet(item: $importedMedia, onDismiss: mediaSheetDismissed) { media in
-                ImportMediaSheet(source: media.source, store: store) {
-                    importedMedia = nil
+                .sheet(item: $folderTarget) { pack in
+                    FolderPickerSheet(currentFolder: pack.folder, folders: store.folders) { folder in
+                        store.setFolder(folder, for: pack.id)
+                    }
                 }
-            }
-            .sheet(item: $folderTarget) { pack in
-                FolderPickerSheet(currentFolder: pack.folder, folders: store.folders) { folder in
-                    store.setFolder(folder, for: pack.id)
+                .sheet(item: $exportTarget) { pack in
+                    ExportSheet(store: store, packID: pack.id)
                 }
-            }
-            .sheet(item: $exportTarget) { pack in
-                ExportSheet(store: store, packID: pack.id)
-            }
-            .sheet(item: $shareItem) { item in
-                ActivityView(url: item.url) { shareItem = nil }
-            }
-            .alert(alertTitle, isPresented: alertIsPresented) {
-                alertActions
-            } message: {
-                alertMessage
-            }
-            .haptic(.success, trigger: successPulse)
-            .haptic(.error, trigger: errorPulse)
+                .sheet(item: $shareItem) { item in
+                    ActivityView(url: item.url) { shareItem = nil }
+                }
+                .alert(alertTitle, isPresented: alertIsPresented) {
+                    alertActions
+                } message: {
+                    alertMessage
+                }
+                .haptic(.success, trigger: feedback.successPulse)
         }
     }
 
     @ViewBuilder
-    private var mainContent: some View {
-        if isImportingMedia {
-            LoadingState(title: "Importing…")
-        } else if store.packs.isEmpty {
-            emptyState
+    private var content: some View {
+        if store.packs.isEmpty {
+            VStack(spacing: 0) {
+                importRow
+                emptyState
+            }
         } else if filteredPacks.isEmpty {
-            noResultsState
+            VStack(spacing: 0) {
+                importRow
+                noResultsState
+            }
         } else {
             grid
         }
     }
 
-    // MARK: - Onboarding
-
-    private var onboardingCard: some View {
-        VStack(alignment: .leading, spacing: DS.Space.md) {
-            HStack(alignment: .firstTextBaseline, spacing: DS.Space.sm) {
-                Label("Welcome to Stickreate", systemImage: "sparkles")
-                    .font(DS.TextRole.cardTitle)
-
-                Spacer(minLength: DS.Space.sm)
-
-                Button("Got it") {
-                    settings.hasSeenOnboarding = true
-                }
-                .font(DS.TextRole.supporting.weight(.semibold))
-                .accessibilityLabel("Dismiss the welcome card")
-            }
-
-            VStack(alignment: .leading, spacing: DS.Space.sm) {
-                onboardingStep(1, "Create a pack")
-                onboardingStep(2, "Add and edit stickers")
-                onboardingStep(3, "Add to WhatsApp")
-            }
+    @ViewBuilder
+    private func destination(for id: UUID) -> some View {
+        if reduceMotion {
+            PackEditorView(store: store, packID: id)
+        } else {
+            PackEditorView(store: store, packID: id)
+                .navigationTransition(.zoom(sourceID: id, in: zoomNamespace))
         }
-        .padding(DS.Space.lg)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(
-            DS.ColorRole.contentSurface,
-            in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
-        )
-        .accessibilityElement(children: .contain)
     }
 
-    private func onboardingStep(_ number: Int, _ title: String) -> some View {
-        HStack(spacing: DS.Space.sm) {
-            Text("\(number)")
-                .font(DS.TextRole.badge)
-                .foregroundStyle(.white)
-                .frame(width: 20, height: 20)
-                .background(DS.ColorRole.accent, in: Circle())
-                .accessibilityHidden(true)
+    // MARK: - Summary
 
-            Text(title)
-                .font(DS.TextRole.supporting)
-
-            Spacer(minLength: 0)
-        }
+    private var summaryText: String {
+        let packCount = store.packs.count
+        let stickerCount = store.packs.reduce(0) { $0 + $1.stickers.count }
+        let packs = packCount == 1 ? String(localized: "1 pack") : String(localized: "\(packCount) packs")
+        let stickers = stickerCount == 1 ? String(localized: "1 sticker") : String(localized: "\(stickerCount) stickers")
+        return "\(packs) · \(stickers)"
     }
 
     // MARK: - Toolbar
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        // Two clear actions: filter the grid, and add. The imports live under
-        // Add so the bar never shows three near-identical icons.
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
                 Picker("Folder", selection: $folderFilter) {
@@ -207,29 +159,77 @@ struct LibraryView: View {
                         Text(folder).tag(FolderFilter.folder(folder))
                     }
                 }
+
+                Picker("Sort", selection: $sort) {
+                    ForEach(PackSort.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }
             } label: {
-                Label("Filter by folder", systemImage: "line.3.horizontal.decrease.circle")
+                Label(
+                    "Sort and Filter",
+                    systemImage: isFilterActive
+                        ? "line.3.horizontal.decrease.circle.fill"
+                        : "line.3.horizontal.decrease"
+                )
             }
-            .accessibilityLabel("Filter by folder")
+            .accessibilityLabel("Sort and Filter")
+            .accessibilityValue(isFilterActive ? Text("Filter on") : Text("Filter off"))
+            .accessibilityIdentifier(AccessibilityID.Library.filterMenu)
         }
+
+        ToolbarSpacer(.fixed, placement: .topBarTrailing)
 
         ToolbarItem(placement: .topBarTrailing) {
             Menu {
-                Button("New Pack", systemImage: "plus") {
+                Button("New Pack", systemImage: "plus.square.on.square") {
                     createPack()
                 }
+                .accessibilityIdentifier(AccessibilityID.Library.newPack)
 
-                Divider()
-
-                // One entry: accepts photos, videos, GIFs, and `.stickreatepack`
-                // files, and routes to the right import below.
-                Button("Import…", systemImage: "square.and.arrow.down") {
+                Button("Import Pack File…", systemImage: "square.and.arrow.down") {
                     showingImporter = true
                 }
+                .accessibilityIdentifier(AccessibilityID.Library.importFile)
+
+                Button("Import Photos or Video…", systemImage: "photo.on.rectangle") {
+                    openCreateTab()
+                }
+                .accessibilityIdentifier(AccessibilityID.Library.importMedia)
             } label: {
-                Label("Add", systemImage: "plus")
+                Label("New", systemImage: "plus")
             }
-            .accessibilityLabel("Add packs or media")
+            .accessibilityLabel("New")
+            .accessibilityIdentifier(AccessibilityID.Library.newMenu)
+        }
+    }
+
+    private var isFilterActive: Bool {
+        folderFilter != .all
+    }
+
+    // MARK: - Inline import row
+
+    @ViewBuilder
+    private var importRow: some View {
+        if let activity = feedback.activity {
+            HStack(spacing: DS.Space.md) {
+                ProgressView()
+                Text(activity)
+                    .font(DS.TextRole.supporting)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 0)
+            }
+            .padding(DS.Space.lg)
+            .background(
+                DS.ColorRole.cardSurface,
+                in: RoundedRectangle(cornerRadius: DS.Radius.card, style: .continuous)
+            )
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.top, DS.Space.sm)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(activity)
+            .accessibilityIdentifier(AccessibilityID.Library.importRow)
         }
     }
 
@@ -237,36 +237,34 @@ struct LibraryView: View {
 
     private var emptyState: some View {
         EmptyState(
-            symbol: "square.grid.2x2",
+            symbol: "square.stack",
             title: "No Sticker Packs",
-            message: "Packs group your stickers for WhatsApp. Create one, add photos or videos, then export."
+            message: "A pack holds 3 to 30 stickers you can add to WhatsApp.",
+            identifier: AccessibilityID.Library.emptyState
         ) {
             Button("New Pack", systemImage: "plus") {
                 createPack()
             }
             .buttonStyle(.glassProminent)
+            .accessibilityIdentifier(AccessibilityID.Library.emptyStatePrimary)
 
-            Button("Import…", systemImage: "square.and.arrow.down") {
+            Button("Import Pack File…", systemImage: "square.and.arrow.down") {
                 showingImporter = true
             }
+            .accessibilityIdentifier(AccessibilityID.Library.emptyStateImport)
         }
     }
 
     @ViewBuilder
     private var noResultsState: some View {
-        if !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if !trimmedQuery.isEmpty {
             ContentUnavailableView.search(text: searchText)
-        } else if folderFilter == .all {
-            EmptyState(
-                symbol: "folder",
-                title: "No Packs Here",
-                message: "Create a pack to get started."
-            )
         } else {
             EmptyState(
                 symbol: "folder",
-                title: "No Packs Here",
-                message: "No packs match this folder filter."
+                title: "No Packs in This Folder",
+                message: "Packs you move here will show up in this folder.",
+                identifier: AccessibilityID.Library.filteredEmptyState
             ) {
                 Button("Show All Packs") {
                     folderFilter = .all
@@ -279,32 +277,37 @@ struct LibraryView: View {
     // MARK: - Grid
 
     private var grid: some View {
-        ScrollView {
+        let columns = [GridItem(.adaptive(minimum: cardMinimumWidth), spacing: DS.Space.lg)]
+        return ScrollView {
             VStack(alignment: .leading, spacing: DS.Space.section) {
-                librarySummary
+                importRow
 
                 ForEach(groups) { group in
                     VStack(alignment: .leading, spacing: DS.Space.md) {
-                        HStack(spacing: DS.Space.sm) {
-                            Text(group.title)
-                                .font(DS.TextRole.section)
-                                .foregroundStyle(.secondary)
+                        if showsFolderHeaders {
+                            HStack(spacing: DS.Space.sm) {
+                                Text(group.title)
+                                    .font(DS.TextRole.cardTitle)
+                                    .foregroundStyle(.secondary)
 
-                            Spacer(minLength: 0)
+                                Spacer(minLength: 0)
 
-                            Text("\(group.packs.count)")
-                                .font(DS.TextRole.footnote.monospacedDigit())
-                                .foregroundStyle(.tertiary)
+                                Text("\(group.packs.count)")
+                                    .font(DS.TextRole.footnote.monospacedDigit())
+                                    .foregroundStyle(.tertiary)
+                            }
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel("\(group.title), \(group.packs.count) packs")
+                            .accessibilityAddTraits(.isHeader)
                         }
-                        .accessibilityElement(children: .combine)
-                        .accessibilityLabel("\(group.title), \(group.packs.count) packs")
 
                         LazyVGrid(columns: columns, spacing: DS.Space.lg) {
                             ForEach(group.packs) { pack in
-                                NavigationLink(value: pack.id) {
-                                    PackCard(pack: pack)
-                                }
-                                .buttonStyle(.plain)
+                                PackCard(
+                                    pack: pack,
+                                    zoomNamespace: zoomNamespace,
+                                    onAddToWhatsApp: { addToWhatsApp(pack) }
+                                )
                                 .contextMenu {
                                     packMenu(for: pack)
                                 }
@@ -313,25 +316,24 @@ struct LibraryView: View {
                     }
                 }
             }
-            .padding(DS.Space.lg)
+            .padding(.vertical, DS.Space.sm)
         }
+        .contentMargins(.horizontal, DS.Space.lg, for: .scrollContent)
+        .accessibilityIdentifier(AccessibilityID.Library.list)
+        .transientBanner(bannerBinding, identifier: AccessibilityID.Library.banner)
     }
 
-    /// Compact library totals, so the top of the grid carries real counts
-    /// instead of starting straight into the folder sections.
-    private var librarySummary: some View {
-        let packCount = store.packs.count
-        let stickerCount = store.packs.reduce(0) { $0 + $1.stickers.count }
-        return HStack(spacing: DS.Space.xs) {
-            Text("\(packCount) \(packCount == 1 ? "pack" : "packs")")
-            Text("·")
-            Text("\(stickerCount) \(stickerCount == 1 ? "sticker" : "stickers")")
-            Spacer(minLength: 0)
-        }
-        .font(DS.TextRole.footnote)
-        .foregroundStyle(.secondary)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(packCount) packs, \(stickerCount) stickers")
+    private var bannerBinding: Binding<String?> {
+        Binding(
+            get: { feedback.banner },
+            set: { feedback.banner = $0 }
+        )
+    }
+
+    // MARK: - Filtering and grouping
+
+    private var trimmedQuery: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     private var filteredPacks: [StickerPack] {
@@ -346,17 +348,38 @@ struct LibraryView: View {
             result = result.filter { $0.folder == name }
         }
 
-        let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !query.isEmpty {
+        if !trimmedQuery.isEmpty {
             result = result.filter {
-                $0.name.range(of: query, options: [.caseInsensitive, .diacriticInsensitive]) != nil
+                $0.name.range(of: trimmedQuery, options: [.caseInsensitive, .diacriticInsensitive]) != nil
             }
+        }
+
+        switch sort {
+        case .recent:
+            // The store appends new packs, so newest first is the reverse.
+            result.reverse()
+        case .name:
+            result.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        case .size:
+            result.sort { byteSize(of: $0) > byteSize(of: $1) }
         }
 
         return result
     }
 
+    private func byteSize(of pack: StickerPack) -> Int {
+        pack.stickers.reduce(0) { $0 + $1.stickerData.count }
+    }
+
+    /// Folder headers only appear when at least one visible pack has a folder.
+    private var showsFolderHeaders: Bool {
+        filteredPacks.contains { $0.folder != nil }
+    }
+
     private var groups: [FolderGroup] {
+        guard showsFolderHeaders else {
+            return [FolderGroup(title: "", packs: filteredPacks)]
+        }
         let grouped = Dictionary(grouping: filteredPacks) { $0.folder ?? "" }
         let orderedKeys = grouped.keys.sorted { lhs, rhs in
             if lhs.isEmpty { return false }
@@ -364,59 +387,74 @@ struct LibraryView: View {
             return lhs.localizedCaseInsensitiveCompare(rhs) == .orderedAscending
         }
         return orderedKeys.map { key in
-            FolderGroup(title: key.isEmpty ? "No Folder" : key, packs: grouped[key] ?? [])
+            FolderGroup(
+                title: key.isEmpty ? String(localized: "No Folder") : key,
+                packs: grouped[key] ?? []
+            )
         }
     }
 
-    // MARK: - Manage from the library
+    // MARK: - Pack menu
 
+    /// Secondary access to pack actions. Unavailable items are left out, not
+    /// dimmed. The primary route to WhatsApp is the button on the card.
     @ViewBuilder
     private func packMenu(for pack: StickerPack) -> some View {
+        if PackStatus.canAddToWhatsApp(pack) {
+            Button("Add to WhatsApp", systemImage: "plus.message") {
+                exportTarget = pack
+            }
+        }
+
         Button("Rename…", systemImage: "pencil") {
             renameName = pack.name
             activeAlert = .rename(pack)
         }
 
-        Button("Folder…", systemImage: "folder") {
+        Button("Move to Folder…", systemImage: "folder") {
             folderTarget = pack
         }
 
-        // Primary: WhatsApp sticker import (opens WhatsApp's pack preview).
-        // Secondary: a `.stickreatepack` data file for backup/transfer.
-        Button("Add to WhatsApp…", systemImage: "plus.message") {
-            exportTarget = pack
-        }
-        .disabled(!canExport(pack))
-        .accessibilityHint(canExport(pack) ? "Opens the WhatsApp sticker import" : exportReason(pack))
-
-        if !canExport(pack) {
-            Button(exportReason(pack), systemImage: "info.circle") {}
-                .disabled(true)
-        }
-
-        Button("Export Pack File…", systemImage: "square.and.arrow.up") {
-            exportFile(pack)
+        if !pack.stickers.isEmpty && !pack.isMixed {
+            Button("Export Pack File…", systemImage: "square.and.arrow.up") {
+                exportFile(pack)
+            }
         }
 
         Divider()
 
-        Button("Delete…", systemImage: "trash", role: .destructive) {
+        Button("Delete", systemImage: "trash", role: .destructive) {
+            requestDelete(pack)
+        }
+    }
+
+    /// Card button: opens the WhatsApp sheet when the pack can be added, and
+    /// explains why not otherwise, so the control never silently does nothing.
+    private func addToWhatsApp(_ pack: StickerPack) {
+        if PackStatus.canAddToWhatsApp(pack) {
+            exportTarget = pack
+        } else {
+            activeAlert = .notReady(notReadyReason(pack))
+        }
+    }
+
+    private func notReadyReason(_ pack: StickerPack) -> String {
+        switch PackStatus(pack) {
+        case .short(let needed), .mixedShort(let needed):
+            return needed == 1
+                ? String(localized: "Add 1 more sticker to share \(pack.name) on WhatsApp.")
+                : String(localized: "Add \(needed) more stickers to share \(pack.name) on WhatsApp.")
+        case .ready, .exportsAsTwo:
+            return String(localized: "\(pack.name) can't be added right now.")
+        }
+    }
+
+    private func requestDelete(_ pack: StickerPack) {
+        if pack.stickers.isEmpty {
+            store.removePack(pack.id)
+        } else {
             activeAlert = .deletePack(pack)
         }
-    }
-
-    private func canExport(_ pack: StickerPack) -> Bool {
-        // Mixed packs have no single kind WhatsApp can import.
-        !pack.isMixed && pack.stickers.count >= Limits.minStickers
-    }
-
-    /// Why the WhatsApp import is unavailable, shown in the pack menu.
-    private func exportReason(_ pack: StickerPack) -> String {
-        if pack.isMixed {
-            return "This pack mixes photos and videos."
-        }
-        let needed = max(0, Limits.minStickers - pack.stickers.count)
-        return needed == 1 ? "Add 1 more sticker." : "Add \(needed) more stickers."
     }
 
     /// Writes a `.stickreatepack` and opens the share sheet. This is the data
@@ -430,7 +468,7 @@ struct LibraryView: View {
                 }.value
                 shareItem = ShareItem(url: url)
             } catch {
-                presentError(error.localizedDescription, as: .general)
+                activeAlert = .error(error.localizedDescription)
             }
         }
     }
@@ -446,10 +484,10 @@ struct LibraryView: View {
 
     private var alertTitle: String {
         switch activeAlert {
-        case .importFailed: "Import failed"
-        case .error: "Something went wrong"
-        case .rename: "Rename Pack"
-        case .deletePack: "Delete this pack?"
+        case .error: String(localized: "Something Went Wrong")
+        case .notReady: String(localized: "Not Ready for WhatsApp")
+        case .rename: String(localized: "Rename Pack")
+        case .deletePack(let pack): String(localized: "Delete \(pack.name)?")
         case nil: ""
         }
     }
@@ -457,14 +495,15 @@ struct LibraryView: View {
     @ViewBuilder
     private var alertActions: some View {
         switch activeAlert {
-        case .importFailed, .error:
+        case .error, .notReady:
             Button("OK", role: .cancel) {}
         case .rename:
             TextField("Pack name", text: $renameName)
             Button("Save") { saveRename() }
+                .disabled(renameName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             Button("Cancel", role: .cancel) {}
         case .deletePack(let pack):
-            Button("Delete Pack", role: .destructive) {
+            Button("Delete", role: .destructive) {
                 store.removePack(pack.id)
             }
             Button("Cancel", role: .cancel) {}
@@ -476,12 +515,12 @@ struct LibraryView: View {
     @ViewBuilder
     private var alertMessage: some View {
         switch activeAlert {
-        case .importFailed(let message), .error(let message):
+        case .error(let message), .notReady(let message):
             Text(message)
         case .rename:
             Text("Give this pack a name.")
-        case .deletePack:
-            Text("This removes the pack and all its stickers. You can't undo this.")
+        case .deletePack(let pack):
+            Text("This removes the pack and its \(pack.stickers.count) stickers. You can't undo this.")
         case nil:
             EmptyView()
         }
@@ -494,20 +533,6 @@ struct LibraryView: View {
         store.rename(pack.id, to: trimmed)
     }
 
-    /// Single funnel for error alerts so the error haptic always fires with it.
-    private func presentError(_ message: String, as kind: ErrorChannel) {
-        switch kind {
-        case .importFailed: activeAlert = .importFailed(message)
-        case .general: activeAlert = .error(message)
-        }
-        errorPulse += 1
-    }
-
-    private enum ErrorChannel {
-        case importFailed
-        case general
-    }
-
     // MARK: - Actions
 
     private func createPack() {
@@ -515,106 +540,20 @@ struct LibraryView: View {
         path.append(pack.id)
     }
 
-    /// Single import entry: a `.stickreatepack` file restores a pack; any other
-    /// pick (photo, video, GIF) is imported as media and offered a destination
-    /// pack through `ImportMediaSheet`.
-    private func handleImport(_ result: Result<[URL], Error>) {
+    /// File importer result. Pack files restore into the library; photos,
+    /// videos and GIFs go to the Create queue.
+    private func handleImporter(_ result: Result<[URL], Error>) {
         switch result {
         case .success(let urls):
-            guard let url = urls.first else { return }
-            let ext = url.pathExtension.lowercased()
-            if ext == PackArchive.fileExtension || ext == "stickreatepack" {
-                importPackFile(url)
-            } else {
-                Task { await importMediaFile(url) }
+            Task { @MainActor in
+                let destination = await ImportRouter.handle(urls, store: store)
+                if destination == .create {
+                    openCreateTab()
+                }
             }
         case .failure(let error):
-            presentError(error.localizedDescription, as: .importFailed)
-        }
-    }
-
-    private func importPackFile(_ url: URL) {
-        let accessed = url.startAccessingSecurityScopedResource()
-        Task { @MainActor in
-            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-            do {
-                // Whole-archive read + unzip off the main actor; only the UI
-                // state update re-enters it.
-                let pack = try await Task.detached(priority: .userInitiated) {
-                    let data = try Data(contentsOf: url)
-                    return try PackArchive.importPack(from: data)
-                }.value
-                if store.importPack(pack) {
-                    settings.refreshStorageSummary()
-                    showImportedBanner()
-                } else {
-                    presentError(
-                        "This pack couldn't be imported: it's empty, too large, or mixes sticker types.",
-                        as: .importFailed
-                    )
-                }
-            } catch {
-                presentError(error.localizedDescription, as: .importFailed)
-            }
-        }
-    }
-
-    /// Files import path: reliable when the OS share/open-in doesn't route into the
-    /// app (e.g. LiveContainer). Imports the file, then offers the destination
-    /// picker via `ImportMediaSheet`.
-    @MainActor
-    private func importMediaFile(_ url: URL) async {
-        isImportingMedia = true
-        defer { isImportingMedia = false }
-
-        do {
-            let source = try await StickerSourceStore.importFile(at: url)
-            enqueueMedia([source])
-        } catch {
-            presentError(
-                (error as? LocalizedError)?.errorDescription ?? error.localizedDescription,
-                as: .importFailed
-            )
-        }
-    }
-
-    /// A drop (or File) imports one or more sources, then offers each a
-    /// destination pack through `ImportMediaSheet`, one at a time.
-    private func enqueueMedia(_ sources: [StickerSource]) {
-        mediaQueue.append(contentsOf: sources)
-        advanceMediaQueue()
-    }
-
-    /// Presents the next queued source if no import sheet is already showing.
-    private func advanceMediaQueue() {
-        guard importedMedia == nil, let next = mediaQueue.first else { return }
-        presentedStickerBaseline = stickerCount
-        importedMedia = ImportedMedia(source: next)
-    }
-
-    /// Drops the source whose sheet just closed. If no sticker was added, the
-    /// imported (already-copied) source is deleted rather than left orphaned,
-    /// then the next queued source is offered.
-    private func mediaSheetDismissed() {
-        if let dismissed = mediaQueue.first, stickerCount == presentedStickerBaseline {
-            StickerSourceStore.delete(dismissed)
-        }
-        if !mediaQueue.isEmpty { mediaQueue.removeFirst() }
-        advanceMediaQueue()
-    }
-
-    /// Total stickers across every pack; a delta tells whether an import added one.
-    private var stickerCount: Int {
-        store.packs.reduce(0) { $0 + $1.stickers.count }
-    }
-
-    /// Transient, non-blocking confirmation that a pack file landed.
-    private func showImportedBanner() {
-        successPulse += 1
-        showingImportedBanner = true
-        Task {
-            try? await Task.sleep(for: DS.Motion.confirmationHold)
-            showingImportedBanner = false
+            feedback.errorMessage = error.localizedDescription
+            feedback.errorPulse += 1
         }
     }
 }
@@ -634,14 +573,3 @@ struct LibraryView: View {
     LibraryView()
         .dynamicTypeSize(.accessibility5)
 }
-
-#Preview("Small iPhone (SE)") {
-    LibraryView()
-        .frame(width: 375, height: 667)
-}
-
-#Preview("Large iPhone (Pro Max)") {
-    LibraryView()
-        .frame(width: 430, height: 932)
-}
-

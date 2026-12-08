@@ -22,5 +22,9 @@ extension DS {
         /// Positive confirmation for transient "added" states. Deliberately the
         /// accent — not a brand-green — so we never mimic another brand.
         static let positive = Color.accentColor
+        /// Root background of grouped screens (Library, Create, Settings).
+        static let canvasBackground = Color(uiColor: .systemGroupedBackground)
+        /// Opaque card/tile surface that sits on `canvasBackground`.
+        static let cardSurface = Color(uiColor: .secondarySystemGroupedBackground)
     }
 }
