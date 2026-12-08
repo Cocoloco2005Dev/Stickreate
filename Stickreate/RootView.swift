@@ -41,6 +41,7 @@ struct RootView: View {
     @State private var store = PackStore.shared
     @State private var settings = SettingsStore.shared
     @State private var feedback = ImportFeedback.shared
+    @State private var incoming = IncomingMedia.shared
     @State private var showWelcome = false
 
     var body: some View {
@@ -69,6 +70,11 @@ struct RootView: View {
         .haptic(.error, trigger: feedback.errorPulse)
         .onOpenURL { url in
             route([url])
+        }
+        // Media that arrived from the Library importer, Files or share already
+        // landed in the Create queue; show it instead of a hidden tab.
+        .onChange(of: incoming.arrivals) { _, _ in
+            selection = .create
         }
         .task {
             // Show after launch has settled, never on top of the first frame.

@@ -4,15 +4,12 @@ import UIKit
 /// Real, persisted settings. Every control here is read by code that changes
 /// behavior; there are no claim rows.
 ///
-/// `keepOriginalSources` and `expandCutoutToFill` live in `SettingsStore`.
-/// `askAboutBackground` and `defaultFPS` are stored under the keys below with
-/// `@AppStorage`; the Create flow reads the same keys (see `SettingsKey`).
+/// All preferences live in `SettingsStore`. The two the Create flow also reads
+/// (`askAboutBackground`, `defaultFPS`) persist under keys owned by
+/// `SettingsDefaults`, so both sides always agree.
 struct SettingsView: View {
     @Bindable private var settings = SettingsStore.shared
     @State private var store = PackStore.shared
-
-    @AppStorage(SettingsKey.askAboutBackground) private var askAboutBackground = true
-    @AppStorage(SettingsKey.defaultFPS) private var defaultFPS = SettingsKey.defaultFPSValue
 
     @State private var freedNote: String?
     @State private var repairNote: String?
@@ -21,8 +18,6 @@ struct SettingsView: View {
     @State private var repairPulse = 0
 
     @Environment(\.replayWelcomeTour) private var replayWelcomeTour
-
-    private let frameRates = [12, 15, 20, 24]
 
     var body: some View {
         List {
@@ -57,14 +52,14 @@ struct SettingsView: View {
             Toggle("Keep Original Photos and Videos", isOn: $settings.keepOriginalSources)
                 .accessibilityIdentifier(AccessibilityID.Settings.keepOriginals)
 
-            Toggle("Ask About Background", isOn: $askAboutBackground)
+            Toggle("Ask About Background", isOn: $settings.askAboutBackground)
                 .accessibilityIdentifier(AccessibilityID.Settings.askBackground)
 
             Toggle("Fill the Sticker With Cut-Outs", isOn: $settings.expandCutoutToFill)
                 .accessibilityIdentifier(AccessibilityID.Settings.fillCutouts)
 
-            Picker("Default Video Frame Rate", selection: $defaultFPS) {
-                ForEach(frameRates, id: \.self) { rate in
+            Picker("Default Video Frame Rate", selection: $settings.defaultFPS) {
+                ForEach(SettingsStore.frameRateChoices, id: \.self) { rate in
                     Text("\(rate) fps").tag(rate)
                 }
             }
@@ -190,27 +185,6 @@ struct SettingsView: View {
 
     private static func formatted(_ bytes: Int) -> String {
         ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)
-    }
-}
-
-// MARK: - Keys shared with the Create flow
-
-/// `UserDefaults` keys for the two preferences stored with `@AppStorage`.
-/// Code outside Settings reads them with the same keys and defaults.
-enum SettingsKey {
-    static let askAboutBackground = "stickreate.askAboutBackground"
-    static let defaultFPS = "stickreate.defaultFPS"
-    static let defaultFPSValue = 15
-
-    /// Current "Ask About Background" preference (default on).
-    static var askAboutBackgroundEnabled: Bool {
-        UserDefaults.standard.object(forKey: askAboutBackground) as? Bool ?? true
-    }
-
-    /// Current default video frame rate (default 15).
-    static var defaultFrameRate: Int {
-        let stored = UserDefaults.standard.integer(forKey: defaultFPS)
-        return stored > 0 ? stored : defaultFPSValue
     }
 }
 

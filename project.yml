@@ -60,6 +60,7 @@ targets:
         CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         ITSAppUsesNonExemptEncryption: false
         NSCameraUsageDescription: Take a photo to turn it into a sticker.
+        NSMicrophoneUsageDescription: Record a sound to play with your sticker. Audio stays on this iPhone.
         CFBundleDocumentTypes:
           - CFBundleTypeName: Image
             LSItemContentTypes:

@@ -24,8 +24,13 @@ final class SettingsStore {
     private enum Keys {
         static let keepOriginalSources = "stickreate.keepOriginalSources"
         static let hasSeenOnboarding = "stickreate.hasSeenOnboarding"
-        static let expandCutoutToFill = "stickreate.expandCutoutToFill"
+        static let expandCutoutToFill = SettingsDefaults.expandCutoutToFillKey
         static let appLanguage = "stickreate.appLanguage"
+        static let soundMaxLength = "stickreate.soundMaxLength"
+        // Shared with the Create flow; the literals live in `SettingsDefaults`
+        // so nonisolated readers use the same key and default.
+        static let askAboutBackground = SettingsDefaults.askAboutBackgroundKey
+        static let defaultFPS = SettingsDefaults.defaultFPSKey
     }
 
     /// `UserDefaults` key the OS reads to override the app bundle's language.
@@ -38,7 +43,10 @@ final class SettingsStore {
     private var storedKeepOriginalSources: Bool
     private var storedHasSeenOnboarding: Bool
     private var storedExpandCutoutToFill: Bool
+    private var storedAskAboutBackground: Bool
+    private var storedDefaultFPS: Int
     private var storedAppLanguage: AppLanguage
+    private var storedSoundMaxLength: Int
 
     /// Cached storage total, recomputed by `refreshStorageSummary()`.
     private var cachedStorageSummary: String
@@ -59,8 +67,8 @@ final class SettingsStore {
     ///
     /// When `false`, a newly committed sticker must drop its
     /// `StickerItem.source` and delete the backing file so it is not
-    /// re-editable; when `true` behaviour is unchanged. `AddStickerSheet.commit`
-    /// is the single choke point that honours it.
+    /// re-editable; when `true` behaviour is unchanged. `CreateQueue.commit(to:store:)`
+    /// and the editors are the choke points that honour it.
     var shouldPersistOriginalSources: Bool { keepOriginalSources }
 
     /// Auto-fit a cut-out subject to fill the sticker canvas (crop to its alpha
@@ -84,6 +92,29 @@ final class SettingsStore {
         }
     }
 
+    /// Ask Original vs Intelligent Cut for each photo. The Create flow reads the
+    /// same persisted value through `SettingsDefaults`.
+    var askAboutBackground: Bool {
+        get { storedAskAboutBackground }
+        set {
+            storedAskAboutBackground = newValue
+            defaults.set(newValue, forKey: Keys.askAboutBackground)
+        }
+    }
+
+    /// Frame rates the Settings picker offers.
+    static let frameRateChoices = [12, 15, 20, 24]
+
+    /// Frame rate a new video sticker uses when the clip doesn't override it.
+    var defaultFPS: Int {
+        get { storedDefaultFPS }
+        set {
+            let clamped = Self.frameRateChoices.contains(newValue) ? newValue : SettingsDefaults.defaultFPSValue
+            storedDefaultFPS = clamped
+            defaults.set(clamped, forKey: Keys.defaultFPS)
+        }
+    }
+
     /// In-app language selection, persisted under `stickreate.appLanguage`.
     ///
     /// Changing it has no visible effect until the app bundle reloads, so the
@@ -96,6 +127,22 @@ final class SettingsStore {
             defaults.set(newValue.rawValue, forKey: Keys.appLanguage)
         }
     }
+
+    /// Lengths the Settings "Maximum Sound Length" picker offers, in seconds.
+    static let soundLengthChoices = [3, 5, 10]
+
+    /// Longest sound the editor keeps. The editor caps it again by the
+    /// animation's own length and by `SoundClip.maxDuration`.
+    var soundMaxLength: Int {
+        get { storedSoundMaxLength }
+        set {
+            let clamped = Self.soundLengthChoices.contains(newValue) ? newValue : 10
+            storedSoundMaxLength = clamped
+            defaults.set(clamped, forKey: Keys.soundMaxLength)
+        }
+    }
+
+    var soundMaxDuration: TimeInterval { TimeInterval(soundMaxLength) }
 
     /// Applies `appLanguage` to the app bundle's language override.
     ///
@@ -117,8 +164,13 @@ final class SettingsStore {
         self.storedKeepOriginalSources = defaults.object(forKey: Keys.keepOriginalSources) as? Bool ?? true
         self.storedHasSeenOnboarding = defaults.object(forKey: Keys.hasSeenOnboarding) as? Bool ?? false
         self.storedExpandCutoutToFill = defaults.object(forKey: Keys.expandCutoutToFill) as? Bool ?? true
+        self.storedAskAboutBackground = defaults.object(forKey: Keys.askAboutBackground) as? Bool ?? true
+        let savedFPS = defaults.object(forKey: Keys.defaultFPS) as? Int ?? SettingsDefaults.defaultFPSValue
+        self.storedDefaultFPS = Self.frameRateChoices.contains(savedFPS) ? savedFPS : SettingsDefaults.defaultFPSValue
         self.storedAppLanguage = (defaults.string(forKey: Keys.appLanguage))
             .flatMap(AppLanguage.init(rawValue:)) ?? .system
+        let savedSoundLength = defaults.object(forKey: Keys.soundMaxLength) as? Int ?? 10
+        self.storedSoundMaxLength = Self.soundLengthChoices.contains(savedSoundLength) ? savedSoundLength : 10
         self.cachedStorageSummary = Self.computeStorageSummary()
     }
 
@@ -179,11 +231,13 @@ final class SettingsStore {
         let sources = documents.appendingPathComponent("Sources", isDirectory: true)
         let stickers = documents.appendingPathComponent("Stickers", isDirectory: true)
         let previews = documents.appendingPathComponent("Previews", isDirectory: true)
+        let sounds = documents.appendingPathComponent("Sounds", isDirectory: true)
         let packs = documents.appendingPathComponent("packs.json", isDirectory: false)
         let backup = documents.appendingPathComponent("packs.json.bak", isDirectory: false)
         let total = directorySize(sources)
             + directorySize(stickers)
             + directorySize(previews)
+            + directorySize(sounds)
             + (fileSize(packs) ?? 0)
             + (fileSize(backup) ?? 0)
         return format(total)
@@ -229,11 +283,28 @@ final class SettingsStore {
     }
 }
 
-/// Nonisolated read of a persisted preference, for default arguments in
-/// nonisolated factories (`StickerFactory`). Kept in sync with
-/// `SettingsStore.Keys.expandCutoutToFill`.
+/// Nonisolated read of persisted preferences shared with the Create flow, for
+/// default arguments and view inits that run before the store is available.
+/// The key literals live here so `SettingsStore.Keys` and the Create flow can
+/// never drift apart.
 enum SettingsDefaults {
+    static let expandCutoutToFillKey = "stickreate.expandCutoutToFill"
+    static let askAboutBackgroundKey = "stickreate.askAboutBackground"
+    static let defaultFPSKey = "stickreate.defaultFPS"
+    static let defaultFPSValue = 15
+
     static var expandCutoutToFill: Bool {
-        UserDefaults.standard.object(forKey: "stickreate.expandCutoutToFill") as? Bool ?? true
+        UserDefaults.standard.object(forKey: expandCutoutToFillKey) as? Bool ?? true
+    }
+
+    /// Whether the Create flow asks Original vs Intelligent Cut (default on).
+    static var askAboutBackground: Bool {
+        UserDefaults.standard.object(forKey: askAboutBackgroundKey) as? Bool ?? true
+    }
+
+    /// Default video frame rate (default 15).
+    static var defaultFPS: Int {
+        let stored = UserDefaults.standard.integer(forKey: defaultFPSKey)
+        return stored > 0 ? stored : defaultFPSValue
     }
 }

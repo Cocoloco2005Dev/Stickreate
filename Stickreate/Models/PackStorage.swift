@@ -10,6 +10,7 @@ import Foundation
 /// packs.v1-backup.json               v1 file preserved by the one-time migration
 /// Stickers/<packID>/<stickerID>.webp WhatsApp sticker bytes
 /// Previews/<packID>/<stickerID>.png  UI preview PNG
+/// Sounds/<packID>/<stickerID>.<ext>  optional companion audio (opus or m4a)
 /// Sources/<uuid>.<ext>               original media (StickerSourceStore)
 /// ```
 ///
@@ -48,12 +49,29 @@ enum PackStorage {
         var kind: StickerKind
         var emojis: [String]
         var source: StickerSource?
+        /// Metadata only; the bytes are in `Sounds/<packID>/<stickerID>.<ext>`.
+        /// Optional so manifests written before sound existed still decode.
+        var sound: SoundRecord?
 
         init(_ item: StickerItem) {
             id = item.id
             kind = item.kind
             emojis = item.emojis
             source = item.source
+            sound = item.sound.map(SoundRecord.init)
+        }
+    }
+
+    /// The part of a `SoundClip` that belongs in the manifest.
+    struct SoundRecord: Codable, Equatable, Sendable {
+        var duration: TimeInterval
+        var source: SoundClip.Source
+        var container: SoundClip.Container
+
+        init(_ clip: SoundClip) {
+            duration = clip.duration
+            source = clip.source
+            container = clip.container
         }
     }
 
@@ -109,6 +127,25 @@ enum PackStorage {
         packPreviewDirectory(packID: packID, in: directory)
             .appendingPathComponent(stickerID.uuidString, isDirectory: false)
             .appendingPathExtension("png")
+    }
+
+    static func soundsDirectory(in directory: URL) -> URL {
+        directory.appendingPathComponent("Sounds", isDirectory: true)
+    }
+
+    static func packSoundDirectory(packID: UUID, in directory: URL) -> URL {
+        soundsDirectory(in: directory).appendingPathComponent(packID.uuidString, isDirectory: true)
+    }
+
+    static func soundURL(
+        packID: UUID,
+        stickerID: UUID,
+        container: SoundClip.Container,
+        in directory: URL
+    ) -> URL {
+        packSoundDirectory(packID: packID, in: directory)
+            .appendingPathComponent(stickerID.uuidString, isDirectory: false)
+            .appendingPathExtension(container.fileExtension)
     }
 
     // MARK: - Load
@@ -257,7 +294,10 @@ enum PackStorage {
                     emojis: sticker.emojis,
                     stickerData: stickerData,
                     previewData: previewData,
-                    source: sticker.source
+                    source: sticker.source,
+                    sound: sticker.sound.flatMap {
+                        hydrateSound($0, packID: record.id, stickerID: sticker.id, in: directory)
+                    }
                 )
             )
         }
@@ -267,6 +307,24 @@ enum PackStorage {
             publisher: record.publisher,
             stickers: stickers,
             folder: record.folder
+        )
+    }
+
+    /// Reads a sound blob. A missing file drops the clip instead of advertising
+    /// a sound that can't play.
+    private static func hydrateSound(
+        _ record: SoundRecord,
+        packID: UUID,
+        stickerID: UUID,
+        in directory: URL
+    ) -> SoundClip? {
+        let url = soundURL(packID: packID, stickerID: stickerID, container: record.container, in: directory)
+        guard let data = try? Data(contentsOf: url), !data.isEmpty else { return nil }
+        return SoundClip(
+            duration: record.duration,
+            source: record.source,
+            container: record.container,
+            data: data
         )
     }
 
@@ -313,8 +371,32 @@ enum PackStorage {
                     to: previewURL(packID: pack.id, stickerID: sticker.id, in: directory),
                     options: .atomic
                 )
+                if let sound = sticker.sound {
+                    try writeSound(sound, packID: pack.id, stickerID: sticker.id, in: directory)
+                }
             }
         }
+    }
+
+    /// Writes a sound blob and removes the other container's file, so switching
+    /// between Opus and AAC never leaves a stale take behind.
+    static func writeSound(
+        _ sound: SoundClip,
+        packID: UUID,
+        stickerID: UUID,
+        in directory: URL
+    ) throws {
+        let url = soundURL(packID: packID, stickerID: stickerID, container: sound.container, in: directory)
+        try FileManager.default.createDirectory(
+            at: url.deletingLastPathComponent(),
+            withIntermediateDirectories: true
+        )
+        try sound.data.write(to: url, options: .atomic)
+
+        let stale: SoundClip.Container = sound.container == .opus ? .m4a : .opus
+        try? FileManager.default.removeItem(
+            at: soundURL(packID: packID, stickerID: stickerID, container: stale, in: directory)
+        )
     }
 
     private static func migrationMessage(skipped: Int, upgraded: Bool) -> String? {
@@ -451,10 +533,25 @@ actor PackPersistence {
         for pack in current {
             for sticker in pack.stickers {
                 let key = PackStorage.BlobKey(packID: pack.id, stickerID: sticker.id)
+
+                // A removed sound deletes its blob; otherwise a mute sticker
+                // would leave audio on disk forever.
+                if sticker.sound == nil, let old = lastSaved[key]?.sound {
+                    try? fileManager.removeItem(
+                        at: PackStorage.soundURL(
+                            packID: pack.id,
+                            stickerID: sticker.id,
+                            container: old.container,
+                            in: directory
+                        )
+                    )
+                }
+
                 if filesAreConsistent,
                    let saved = lastSaved[key],
                    saved.stickerData == sticker.stickerData,
-                   saved.previewData == sticker.previewData {
+                   saved.previewData == sticker.previewData,
+                   saved.sound == sticker.sound {
                     continue
                 }
 
@@ -470,6 +567,14 @@ actor PackPersistence {
                 )
                 try sticker.stickerData.write(to: stickerURL, options: .atomic)
                 try sticker.previewData.write(to: previewURL, options: .atomic)
+                if let sound = sticker.sound {
+                    try PackStorage.writeSound(
+                        sound,
+                        packID: pack.id,
+                        stickerID: sticker.id,
+                        in: directory
+                    )
+                }
             }
         }
     }

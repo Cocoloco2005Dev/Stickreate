@@ -6,7 +6,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Inglés"
+            "value" : "English"
           }
         }
       }
@@ -146,7 +146,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agregar al paquete"
+            "value" : "Agregar al pack"
           }
         }
       }
@@ -196,7 +196,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Agregá stickers a este paquete y volvé para agregarlo a WhatsApp."
+            "value" : "Agregá stickers a este pack y volvé para sumarlo a WhatsApp."
           }
         }
       }
@@ -456,7 +456,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Elegí un paquete"
+            "value" : "Elegí un pack"
           }
         }
       }
@@ -696,7 +696,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Área de recorte"
+            "value" : "Área de encuadre"
           }
         }
       }
@@ -726,7 +726,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Eliminar paquete"
+            "value" : "Eliminar pack"
           }
         }
       }
@@ -816,7 +816,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Arrastrá para encuadrar el recorte. Se aplica a todos los fotogramas."
+            "value" : "Arrastrá para encuadrar. Se aplica a todos los cuadros."
           }
         }
       }
@@ -956,7 +956,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Exportar archivo de paquete…"
+            "value" : "Exportar archivo de pack…"
           }
         }
       }
@@ -966,7 +966,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Extender el final"
+            "value" : "Extender final"
           }
         }
       }
@@ -976,7 +976,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Extender el inicio"
+            "value" : "Extender inicio"
           }
         }
       }
@@ -1076,7 +1076,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Poné un nombre al paquete."
+            "value" : "Ponele un nombre a este pack."
           }
         }
       }
@@ -1096,7 +1096,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Contiene fotos"
+            "value" : "Admite fotos"
           }
         }
       }
@@ -1356,7 +1356,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nuevo paquete"
+            "value" : "Nuevo pack"
           }
         }
       }
@@ -1426,7 +1426,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "No hay paquetes de stickers"
+            "value" : "No hay packs de stickers"
           }
         }
       }
@@ -1466,7 +1466,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Ninguna"
+            "value" : "Ninguno"
           }
         }
       }
@@ -1636,7 +1636,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Nombre del paquete"
+            "value" : "Nombre del pack"
           }
         }
       }
@@ -1646,7 +1646,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paquete no encontrado"
+            "value" : "Pack no encontrado"
           }
         }
       }
@@ -1666,7 +1666,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Paquetes"
+            "value" : "Packs"
           }
         }
       }
@@ -1896,7 +1896,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cambiar nombre del paquete"
+            "value" : "Renombrar pack"
           }
         }
       }
@@ -1906,7 +1906,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Cambiar nombre…"
+            "value" : "Renombrar…"
           }
         }
       }
@@ -1926,7 +1926,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Restablecer recorte"
+            "value" : "Restablecer encuadre"
           }
         }
       }
@@ -1986,7 +1986,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Buscar paquetes"
+            "value" : "Buscar packs"
           }
         }
       }
@@ -2026,7 +2026,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acortar el final"
+            "value" : "Acortar final"
           }
         }
       }
@@ -2036,7 +2036,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Acortar el inicio"
+            "value" : "Acortar inicio"
           }
         }
       }
@@ -2046,7 +2046,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mostrar todos los paquetes"
+            "value" : "Mostrar todos los packs"
           }
         }
       }
@@ -2346,7 +2346,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Este paquete se eliminó."
+            "value" : "Este pack fue eliminado."
           }
         }
       }
@@ -2456,7 +2456,7 @@
         "es" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Escribí los tuyos"
+            "value" : "Escribí el tuyo"
           }
         }
       }
@@ -2957,6 +2957,3046 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Tu biblioteca se restauró desde un respaldo."
+          }
+        }
+      }
+    },
+    "%@ can't be added right now." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ no se puede agregar ahora."
+          }
+        }
+      }
+    },
+    "%lld couldn't be added." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron agregar %lld."
+          }
+        }
+      }
+    },
+    "%lld creating" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld en creación"
+          }
+        }
+      }
+    },
+    "%lld failed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fallaron"
+          }
+        }
+      }
+    },
+    "%lld fps" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld fps"
+          }
+        }
+      }
+    },
+    "%lld of %lld" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld de %lld"
+          }
+        }
+      }
+    },
+    "%lld packs" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld packs"
+          }
+        }
+      }
+    },
+    "%lld ready" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld listos"
+          }
+        }
+      }
+    },
+    "%lld stickers" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld stickers"
+          }
+        }
+      }
+    },
+    "%lld to edit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld para editar"
+          }
+        }
+      }
+    },
+    "1 pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 pack"
+          }
+        }
+      }
+    },
+    "1 subject found" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 sujeto encontrado"
+          }
+        }
+      }
+    },
+    "A pack holds 3 to 30 stickers you can add to WhatsApp." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un pack tiene de 3 a 30 stickers que podés agregar a WhatsApp."
+          }
+        }
+      }
+    },
+    "A pack holds up to %lld stickers. Skipped %lld." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un pack admite hasta %lld stickers. Se omitieron %lld."
+          }
+        }
+      }
+    },
+    "About" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acerca de"
+          }
+        }
+      }
+    },
+    "Actions" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acciones"
+          }
+        }
+      }
+    },
+    "Add %@ to WhatsApp" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar %@ a WhatsApp"
+          }
+        }
+      }
+    },
+    "Add %lld more stickers to share %@ on WhatsApp." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregá %lld stickers más para compartir %@ en WhatsApp."
+          }
+        }
+      }
+    },
+    "Add %lld more to share" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregá %lld más para compartir"
+          }
+        }
+      }
+    },
+    "Add %lld to Pack…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar %lld al pack…"
+          }
+        }
+      }
+    },
+    "Add 1 more sticker to share %@ on WhatsApp." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregá 1 sticker más para compartir %@ en WhatsApp."
+          }
+        }
+      }
+    },
+    "Add 1 more to share" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregá 1 más para compartir"
+          }
+        }
+      }
+    },
+    "Add Animated Pack (%lld)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar pack animado (%lld)"
+          }
+        }
+      }
+    },
+    "Add Media" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar contenido"
+          }
+        }
+      }
+    },
+    "Add Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar sonido"
+          }
+        }
+      }
+    },
+    "Add Static Pack (%lld)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar pack estático (%lld)"
+          }
+        }
+      }
+    },
+    "Add photo" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar foto"
+          }
+        }
+      }
+    },
+    "Add photo or video" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar foto o video"
+          }
+        }
+      }
+    },
+    "Add the pack to WhatsApp" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregá el pack a WhatsApp"
+          }
+        }
+      }
+    },
+    "Add video" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregar video"
+          }
+        }
+      }
+    },
+    "Added %lld to %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se agregaron %lld a %@"
+          }
+        }
+      }
+    },
+    "Added to WhatsApp" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Agregado a WhatsApp"
+          }
+        }
+      }
+    },
+    "Animated Pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pack animado"
+          }
+        }
+      }
+    },
+    "Animated WebP" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WebP animado"
+          }
+        }
+      }
+    },
+    "Apple Vision, on this iPhone" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apple Vision, en este iPhone"
+          }
+        }
+      }
+    },
+    "Applies after reopening. You can also set it in iOS Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se aplica al reabrir. También podés cambiarlo en Ajustes de iOS."
+          }
+        }
+      }
+    },
+    "Applies one mask to every frame. Slower for longer clips." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aplica una máscara a todos los cuadros. Es más lento en clips largos."
+          }
+        }
+      }
+    },
+    "Ask About Background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preguntar por el fondo"
+          }
+        }
+      }
+    },
+    "Aspect ratio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proporción"
+          }
+        }
+      }
+    },
+    "Audio file" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archivo de audio"
+          }
+        }
+      }
+    },
+    "Auto" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Auto"
+          }
+        }
+      }
+    },
+    "Back to Crop" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a Encuadrar"
+          }
+        }
+      }
+    },
+    "Back to Packs" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a Packs"
+          }
+        }
+      }
+    },
+    "Back to Trim" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volver a Recortar"
+          }
+        }
+      }
+    },
+    "Brush" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pincel"
+          }
+        }
+      }
+    },
+    "Brush size" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño del pincel"
+          }
+        }
+      }
+    },
+    "Can't Open This GIF" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede abrir este GIF"
+          }
+        }
+      }
+    },
+    "Can't Open This Video" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede abrir este video"
+          }
+        }
+      }
+    },
+    "Can't read this audio file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se puede leer este archivo de audio."
+          }
+        }
+      }
+    },
+    "Caps the sound attached to an animated sticker. Pack files can't carry audio yet, so the sound is saved as a companion file and plays where supported." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Limita el sonido de un sticker animado. Los archivos de pack todavía no llevan audio, así que el sonido se guarda como archivo compañero y se reproduce donde sea compatible."
+          }
+        }
+      }
+    },
+    "Checking the pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Revisando el pack"
+          }
+        }
+      }
+    },
+    "Choose Another" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir otro"
+          }
+        }
+      }
+    },
+    "Choose Audio File…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegir archivo de audio…"
+          }
+        }
+      }
+    },
+    "Choose Photos and Videos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí fotos y videos"
+          }
+        }
+      }
+    },
+    "Choose a bit more of the sound." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí un poco más de sonido."
+          }
+        }
+      }
+    },
+    "Clear All" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar todo"
+          }
+        }
+      }
+    },
+    "Clear Log" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar registro"
+          }
+        }
+      }
+    },
+    "Clear Temporary Files" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar archivos temporales"
+          }
+        }
+      }
+    },
+    "Clear the log?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Borrar el registro?"
+          }
+        }
+      }
+    },
+    "Clearing removes temporary files made while editing. Repair removes leftover originals that no pack uses. Your packs are not touched." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Borrar quita los archivos temporales creados al editar. Reparar quita originales sobrantes que ningún pack usa. Tus packs no se tocan."
+          }
+        }
+      }
+    },
+    "Continue" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Continuar"
+          }
+        }
+      }
+    },
+    "Copied" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiado"
+          }
+        }
+      }
+    },
+    "Copy Log" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Copiar registro"
+          }
+        }
+      }
+    },
+    "Couldn't Add Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo agregar el sonido"
+          }
+        }
+      }
+    },
+    "Couldn't Apply" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo aplicar"
+          }
+        }
+      }
+    },
+    "Couldn't Create Sticker" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo crear el sticker"
+          }
+        }
+      }
+    },
+    "Couldn't Finish" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo completar"
+          }
+        }
+      }
+    },
+    "Couldn't Import" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo importar"
+          }
+        }
+      }
+    },
+    "Couldn't add %lld items. Check the failed rows." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron agregar %lld elementos. Revisá las filas fallidas."
+          }
+        }
+      }
+    },
+    "Couldn't find a subject" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró un sujeto"
+          }
+        }
+      }
+    },
+    "Couldn't find subjects" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontraron sujetos"
+          }
+        }
+      }
+    },
+    "Couldn't find subjects. The manual tools still work." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontraron sujetos. Las herramientas manuales siguen funcionando."
+          }
+        }
+      }
+    },
+    "Couldn't prepare the sound." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo preparar el sonido."
+          }
+        }
+      }
+    },
+    "Couldn't read this image." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer esta imagen."
+          }
+        }
+      }
+    },
+    "Create" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crear"
+          }
+        }
+      }
+    },
+    "Create With Defaults" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Crear con valores predeterminados"
+          }
+        }
+      }
+    },
+    "Creating sticker" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando sticker"
+          }
+        }
+      }
+    },
+    "Creating stickers…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando stickers…"
+          }
+        }
+      }
+    },
+    "Creating, " : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Creando, "
+          }
+        }
+      }
+    },
+    "Cropped" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Encuadrado"
+          }
+        }
+      }
+    },
+    "Cuts out the subject" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recorta el sujeto"
+          }
+        }
+      }
+    },
+    "Default Video Frame Rate" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuadros por segundo del video"
+          }
+        }
+      }
+    },
+    "Delete %@?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar %@?"
+          }
+        }
+      }
+    },
+    "Delete This Sticker?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Eliminar este sticker?"
+          }
+        }
+      }
+    },
+    "Diagnostics" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Diagnóstico"
+          }
+        }
+      }
+    },
+    "Discard Changes" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar cambios"
+          }
+        }
+      }
+    },
+    "Discard Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Descartar sonido"
+          }
+        }
+      }
+    },
+    "Discard changes?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar los cambios?"
+          }
+        }
+      }
+    },
+    "Discard this sound?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Descartar este sonido?"
+          }
+        }
+      }
+    },
+    "Double tap to play or pause" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocá dos veces para reproducir o pausar"
+          }
+        }
+      }
+    },
+    "Drag the corners to frame the sticker." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastrá las esquinas para encuadrar el sticker."
+          }
+        }
+      }
+    },
+    "Drag the white handles to choose up to %lld seconds." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastrá los bordes blancos para elegir hasta %lld segundos."
+          }
+        }
+      }
+    },
+    "Drag to mark an area to remove." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastrá para marcar un área a quitar."
+          }
+        }
+      }
+    },
+    "Drag to mark the area to keep. Everything outside is removed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Arrastrá para marcar el área que querés conservar. Lo de afuera se quita."
+          }
+        }
+      }
+    },
+    "Draw around an area to remove." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dibujá alrededor de un área para quitarla."
+          }
+        }
+      }
+    },
+    "Draw around the area to keep. Everything outside is removed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dibujá alrededor del área que querés conservar. Lo de afuera se quita."
+          }
+        }
+      }
+    },
+    "Edit Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editar sonido"
+          }
+        }
+      }
+    },
+    "Edit the first item to continue" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editá el primer elemento para continuar"
+          }
+        }
+      }
+    },
+    "Edited" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Editado"
+          }
+        }
+      }
+    },
+    "Everything happens on this iPhone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todo pasa en este iPhone."
+          }
+        }
+      }
+    },
+    "Export Pack File" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar archivo del pack"
+          }
+        }
+      }
+    },
+    "Export Sticker and Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Exportar sticker y sonido"
+          }
+        }
+      }
+    },
+    "Exports as 2 packs" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se exporta como 2 packs"
+          }
+        }
+      }
+    },
+    "Extracting frames" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Extrayendo cuadros"
+          }
+        }
+      }
+    },
+    "Failed: " : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falló: "
+          }
+        }
+      }
+    },
+    "File" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Archivo"
+          }
+        }
+      }
+    },
+    "File and video sources still work. Turn on microphone access in Settings." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Las fuentes Archivo y Video siguen funcionando. Activá el acceso al micrófono en Ajustes."
+          }
+        }
+      }
+    },
+    "Fill the Sticker With Cut-Outs" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Llenar el sticker con recortes"
+          }
+        }
+      }
+    },
+    "Filter off" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filtro desactivado"
+          }
+        }
+      }
+    },
+    "Filter on" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Filtro activado"
+          }
+        }
+      }
+    },
+    "First 10 s, original background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Primeros 10 s, fondo original"
+          }
+        }
+      }
+    },
+    "Folders" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Carpetas"
+          }
+        }
+      }
+    },
+    "Frame rate" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cuadros por segundo"
+          }
+        }
+      }
+    },
+    "Free" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Libre"
+          }
+        }
+      }
+    },
+    "Freed %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se liberaron %@"
+          }
+        }
+      }
+    },
+    "From Files" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Desde Archivos"
+          }
+        }
+      }
+    },
+    "Full" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Completa"
+          }
+        }
+      }
+    },
+    "Get Started" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Empezar"
+          }
+        }
+      }
+    },
+    "Getting ready" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando todo"
+          }
+        }
+      }
+    },
+    "Help" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ayuda"
+          }
+        }
+      }
+    },
+    "Holds videos and GIFs" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Admite videos y GIFs"
+          }
+        }
+      }
+    },
+    "Image canvas" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lienzo de la imagen"
+          }
+        }
+      }
+    },
+    "Import Pack File…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar archivo de pack…"
+          }
+        }
+      }
+    },
+    "Import Photos or Video…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importar fotos o video…"
+          }
+        }
+      }
+    },
+    "Imported %@" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se importó %@"
+          }
+        }
+      }
+    },
+    "Imported %lld packs" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se importaron %lld packs"
+          }
+        }
+      }
+    },
+    "Importing" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Importando"
+          }
+        }
+      }
+    },
+    "Intelligent Cut applied" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Corte inteligente aplicado"
+          }
+        }
+      }
+    },
+    "Intelligent Cut runs on this iPhone with Apple Vision. Your photo never leaves the device." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El corte inteligente se ejecuta en este iPhone con Apple Vision. Tu foto no sale del dispositivo."
+          }
+        }
+      }
+    },
+    "Keep Current Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantener el sonido actual"
+          }
+        }
+      }
+    },
+    "Keep Editing" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seguir editando"
+          }
+        }
+      }
+    },
+    "Keep Original Photos and Videos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservar fotos y videos originales"
+          }
+        }
+      }
+    },
+    "Keep the Whole Photo" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservar la foto completa"
+          }
+        }
+      }
+    },
+    "Keep the background or cut it out. You choose" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dejá el fondo o recortalo. Vos elegís"
+          }
+        }
+      }
+    },
+    "Keep the whole frame or lift the subject. You choose." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservá el cuadro entero o separá el sujeto. Vos elegís."
+          }
+        }
+      }
+    },
+    "Keep the whole photo or cut the subject out. Nothing is removed unless you choose it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservá la foto completa o recortá el sujeto. No se quita nada salvo que lo elijas."
+          }
+        }
+      }
+    },
+    "Keeping originals lets you edit a sticker again later and uses storage. Asking about the background shows Original or Intelligent Cut for each photo. Filling scales a cut-out subject up; off keeps its size." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservar los originales permite volver a editar un sticker y usa almacenamiento. Preguntar por el fondo muestra Original o Recorte inteligente en cada foto. Llenar agranda el sujeto recortado; apagado mantiene su tamaño."
+          }
+        }
+      }
+    },
+    "Keeps the photo background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conserva el fondo de la foto"
+          }
+        }
+      }
+    },
+    "Kept" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Conservado"
+          }
+        }
+      }
+    },
+    "Library Problem" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Problema con la biblioteca"
+          }
+        }
+      }
+    },
+    "Library repaired" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biblioteca reparada"
+          }
+        }
+      }
+    },
+    "Loading GIF…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cargando GIF…"
+          }
+        }
+      }
+    },
+    "Log Entries" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Entradas del registro"
+          }
+        }
+      }
+    },
+    "Log cleared" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Registro borrado"
+          }
+        }
+      }
+    },
+    "Logs hold only counts, sizes and timings. They contain no images or personal data." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El registro solo guarda cantidades, tamaños y tiempos. No contiene imágenes ni datos personales."
+          }
+        }
+      }
+    },
+    "Make Stickers for WhatsApp" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Hacé stickers para WhatsApp"
+          }
+        }
+      }
+    },
+    "Match Video Trim" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Igualar al recorte del video"
+          }
+        }
+      }
+    },
+    "Maximum Sound Length" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración máxima del sonido"
+          }
+        }
+      }
+    },
+    "Microphone Access Is Off" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El acceso al micrófono está desactivado"
+          }
+        }
+      }
+    },
+    "Mode" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Modo"
+          }
+        }
+      }
+    },
+    "Move Earlier" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover antes"
+          }
+        }
+      }
+    },
+    "Move Later" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover después"
+          }
+        }
+      }
+    },
+    "Move to Folder" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover a carpeta"
+          }
+        }
+      }
+    },
+    "Move to Folder…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mover a carpeta…"
+          }
+        }
+      }
+    },
+    "Name" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nombre"
+          }
+        }
+      }
+    },
+    "Name the folder, then tap Save to move the pack into it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Poné el nombre de la carpeta y tocá Guardar para mover el pack."
+          }
+        }
+      }
+    },
+    "Needs edit" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Necesita edición"
+          }
+        }
+      }
+    },
+    "New" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo"
+          }
+        }
+      }
+    },
+    "New Folder" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nueva carpeta"
+          }
+        }
+      }
+    },
+    "New Pack…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nuevo pack…"
+          }
+        }
+      }
+    },
+    "No Packs in This Folder" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay packs en esta carpeta"
+          }
+        }
+      }
+    },
+    "No sound yet" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no hay sonido"
+          }
+        }
+      }
+    },
+    "No subject found in this frame." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró un sujeto en este cuadro."
+          }
+        }
+      }
+    },
+    "No subject found. Try Adjust to mark one." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontró un sujeto. Probá con Ajustar para marcarlo."
+          }
+        }
+      }
+    },
+    "No subjects found. Use Rectangle or Lasso to mark what to keep." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se encontraron sujetos. Usá Rectángulo o Lazo para marcar qué conservar."
+          }
+        }
+      }
+    },
+    "Not Now" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ahora no"
+          }
+        }
+      }
+    },
+    "Not Ready for WhatsApp" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No está listo para WhatsApp"
+          }
+        }
+      }
+    },
+    "Not created" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sin crear"
+          }
+        }
+      }
+    },
+    "Nothing to Make Yet" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no hay nada para hacer"
+          }
+        }
+      }
+    },
+    "Nothing to clear" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay nada para borrar"
+          }
+        }
+      }
+    },
+    "One subject found. Tap it to keep or remove it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se encontró un sujeto. Tocalo para conservarlo o quitarlo."
+          }
+        }
+      }
+    },
+    "Only one kind per pack." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un solo tipo por pack."
+          }
+        }
+      }
+    },
+    "Only one kind per pack. Kept %lld photos." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un solo tipo por pack. Se conservaron %lld fotos."
+          }
+        }
+      }
+    },
+    "Only one kind per pack. Kept %lld videos and GIFs." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un solo tipo por pack. Se conservaron %lld videos y GIFs."
+          }
+        }
+      }
+    },
+    "Open Settings" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abrir Ajustes"
+          }
+        }
+      }
+    },
+    "Opening WhatsApp…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abriendo WhatsApp…"
+          }
+        }
+      }
+    },
+    "Opens the WhatsApp import" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre la importación de WhatsApp"
+          }
+        }
+      }
+    },
+    "Opens the pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Abre el pack"
+          }
+        }
+      }
+    },
+    "Optimizing WebP" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Optimizando WebP"
+          }
+        }
+      }
+    },
+    "Original GIF" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GIF original"
+          }
+        }
+      }
+    },
+    "Original Not Available" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Original no disponible"
+          }
+        }
+      }
+    },
+    "Original background" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fondo original"
+          }
+        }
+      }
+    },
+    "Over the size limit. Re-edit to shrink it." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Supera el límite de tamaño. Editalo de nuevo para achicarlo."
+          }
+        }
+      }
+    },
+    "Pack Options" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Opciones del pack"
+          }
+        }
+      }
+    },
+    "Pack is full" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El pack está lleno"
+          }
+        }
+      }
+    },
+    "Packs you move here will show up in this folder." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los packs que muevas acá aparecerán en esta carpeta."
+          }
+        }
+      }
+    },
+    "Paint to bring removed areas back. Use Select to move the photo." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pintá para recuperar las áreas quitadas. Usá Seleccionar para mover la foto."
+          }
+        }
+      }
+    },
+    "Paint to remove areas. Use Select to move the photo." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pintá para quitar áreas. Usá Seleccionar para mover la foto."
+          }
+        }
+      }
+    },
+    "Paused" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En pausa"
+          }
+        }
+      }
+    },
+    "Photos or Videos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Fotos o videos"
+          }
+        }
+      }
+    },
+    "Pick an audio file. Its length is trimmed below." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí un archivo de audio. Abajo recortás su duración."
+          }
+        }
+      }
+    },
+    "Pick photos or videos" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí fotos o videos"
+          }
+        }
+      }
+    },
+    "Pick photos, videos or GIFs. Everything stays on this iPhone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí fotos, videos o GIFs. Todo queda en este iPhone."
+          }
+        }
+      }
+    },
+    "Pick up to %lld emojis." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Elegí hasta %lld emojis."
+          }
+        }
+      }
+    },
+    "Playing" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproduciendo"
+          }
+        }
+      }
+    },
+    "Playing sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reproduciendo sonido"
+          }
+        }
+      }
+    },
+    "Plays with the sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se reproduce con el sonido"
+          }
+        }
+      }
+    },
+    "Preparing" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando"
+          }
+        }
+      }
+    },
+    "Preparing file" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Preparando archivo"
+          }
+        }
+      }
+    },
+    "Ratio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Proporción"
+          }
+        }
+      }
+    },
+    "Reading audio…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leyendo audio…"
+          }
+        }
+      }
+    },
+    "Reading video audio…" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Leyendo el audio del video…"
+          }
+        }
+      }
+    },
+    "Ready" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listo"
+          }
+        }
+      }
+    },
+    "Ready for WhatsApp" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Listo para WhatsApp"
+          }
+        }
+      }
+    },
+    "Recent" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recientes"
+          }
+        }
+      }
+    },
+    "Record" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabar"
+          }
+        }
+      }
+    },
+    "Record Again" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabar de nuevo"
+          }
+        }
+      }
+    },
+    "Recorded" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabado"
+          }
+        }
+      }
+    },
+    "Recording sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabando sonido"
+          }
+        }
+      }
+    },
+    "Recording stopped" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Grabación detenida"
+          }
+        }
+      }
+    },
+    "Recording stopped by another app. The take so far was kept." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Otra app detuvo la grabación. Se guardó lo grabado hasta ese momento."
+          }
+        }
+      }
+    },
+    "Recording time" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tiempo de grabación"
+          }
+        }
+      }
+    },
+    "Remove All" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar todos"
+          }
+        }
+      }
+    },
+    "Remove All Items?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Quitar todos los elementos?"
+          }
+        }
+      }
+    },
+    "Remove Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitar sonido"
+          }
+        }
+      }
+    },
+    "Removed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quitado"
+          }
+        }
+      }
+    },
+    "Rename" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Renombrar"
+          }
+        }
+      }
+    },
+    "Reopen Stickreate to apply the new language." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reabrí Stickreate para aplicar el nuevo idioma."
+          }
+        }
+      }
+    },
+    "Repair Library" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reparar biblioteca"
+          }
+        }
+      }
+    },
+    "Replace the sound?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Reemplazar el sonido?"
+          }
+        }
+      }
+    },
+    "Reset Crop" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablecer encuadre"
+          }
+        }
+      }
+    },
+    "Reset all mask edits?" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "¿Restablecer todas las ediciones de la máscara?"
+          }
+        }
+      }
+    },
+    "Resets the zoom" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restablece el zoom"
+          }
+        }
+      }
+    },
+    "Restart" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reiniciar"
+          }
+        }
+      }
+    },
+    "Retry" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reintentar"
+          }
+        }
+      }
+    },
+    "Retry or remove the failed items" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reintentá o quitá los elementos fallidos"
+          }
+        }
+      }
+    },
+    "Save as File Instead" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardar como archivo"
+          }
+        }
+      }
+    },
+    "Saved as a companion file: Ogg Opus when available, AAC otherwise, up to 1 MB." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se guarda como archivo compañero: Ogg Opus si está disponible, AAC si no, hasta 1 MB."
+          }
+        }
+      }
+    },
+    "Saving" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Guardando"
+          }
+        }
+      }
+    },
+    "Select" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionar"
+          }
+        }
+      }
+    },
+    "Selected" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionado"
+          }
+        }
+      }
+    },
+    "Selected %lld of %lld" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Seleccionados %lld de %lld"
+          }
+        }
+      }
+    },
+    "Selection length" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración de la selección"
+          }
+        }
+      }
+    },
+    "Sent to WhatsApp. Confirm there." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Enviado a WhatsApp. Confirmalo allá."
+          }
+        }
+      }
+    },
+    "Separates the subject from the background using Apple Vision, on this iPhone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Separa el sujeto del fondo con Apple Vision, en este iPhone."
+          }
+        }
+      }
+    },
+    "Set Cover" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar como portada"
+          }
+        }
+      }
+    },
+    "Share Log" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir registro"
+          }
+        }
+      }
+    },
+    "Share Pack File" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Compartir archivo del pack"
+          }
+        }
+      }
+    },
+    "Shares the WebP, the audio file and a small metadata file" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Comparte el WebP, el archivo de audio y un archivo de metadatos pequeño"
+          }
+        }
+      }
+    },
+    "Show the Welcome Tour" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver la bienvenida otra vez"
+          }
+        }
+      }
+    },
+    "Shows the first frame of the animation" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Muestra el primer cuadro de la animación"
+          }
+        }
+      }
+    },
+    "Size" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tamaño"
+          }
+        }
+      }
+    },
+    "Something Went Wrong" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Algo salió mal"
+          }
+        }
+      }
+    },
+    "Sort" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar"
+          }
+        }
+      }
+    },
+    "Sort and Filter" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ordenar y filtrar"
+          }
+        }
+      }
+    },
+    "Sound" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonido"
+          }
+        }
+      }
+    },
+    "Sound (beta)" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonido (beta)"
+          }
+        }
+      }
+    },
+    "Sound Source" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Origen del sonido"
+          }
+        }
+      }
+    },
+    "Sound length" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Duración del sonido"
+          }
+        }
+      }
+    },
+    "Sound paused" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sonido en pausa"
+          }
+        }
+      }
+    },
+    "Sound source" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Origen del sonido"
+          }
+        }
+      }
+    },
+    "Sound trim" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recorte de sonido"
+          }
+        }
+      }
+    },
+    "Source audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio de origen"
+          }
+        }
+      }
+    },
+    "Static Pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pack estático"
+          }
+        }
+      }
+    },
+    "Static sticker" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sticker estático"
+          }
+        }
+      }
+    },
+    "Sticker %lld" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sticker %lld"
+          }
+        }
+      }
+    },
+    "Sticker %lld preview" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vista previa del sticker %lld"
+          }
+        }
+      }
+    },
+    "Sticker pack files can't carry audio yet. The sound is saved beside the sticker and plays where supported; WhatsApp playback isn't confirmed." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los archivos de pack de stickers todavía no llevan audio. El sonido se guarda junto al sticker y se reproduce donde sea compatible; la reproducción en WhatsApp no está confirmada."
+          }
+        }
+      }
+    },
+    "Stickers are made on this iPhone. Intelligent Cut uses Apple Vision on the device. Stickreate sends no data anywhere." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Los stickers se hacen en este iPhone. El recorte inteligente usa Apple Vision en el dispositivo. Stickreate no envía datos a ningún lado."
+          }
+        }
+      }
+    },
+    "Stickers in this pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Stickers en este pack"
+          }
+        }
+      }
+    },
+    "Stop recording" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detener grabación"
+          }
+        }
+      }
+    },
+    "Stops creating this sticker" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detiene la creación de este sticker"
+          }
+        }
+      }
+    },
+    "Stops or restarts the animation" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Detiene o reanuda la animación"
+          }
+        }
+      }
+    },
+    "Subject found. This is the cut for this frame." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sujeto encontrado. Este es el recorte de este cuadro."
+          }
+        }
+      }
+    },
+    "Subjects found" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sujetos encontrados"
+          }
+        }
+      }
+    },
+    "Summary" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Resumen"
+          }
+        }
+      }
+    },
+    "Support" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Soporte"
+          }
+        }
+      }
+    },
+    "Swipe up or down to make the crop larger or smaller" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deslizá hacia arriba o abajo para agrandar o achicar el encuadre"
+          }
+        }
+      }
+    },
+    "Swipe up or down to move the selection. Use the actions to change an edge." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Deslizá hacia arriba o abajo para mover la selección. Usá las acciones para cambiar un borde."
+          }
+        }
+      }
+    },
+    "Take Photo" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tomar foto"
+          }
+        }
+      }
+    },
+    "Tap the photo to find its subjects. Apple Vision runs on this iPhone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocá la foto para encontrar sus sujetos. Apple Vision se ejecuta en este iPhone."
+          }
+        }
+      }
+    },
+    "Tap to record. Up to %lld s." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocá para grabar. Hasta %lld s."
+          }
+        }
+      }
+    },
+    "Tap to stop. Up to %lld s." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tocá para detener. Hasta %lld s."
+          }
+        }
+      }
+    },
+    "That pack is no longer available." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ese pack ya no está disponible."
+          }
+        }
+      }
+    },
+    "The first sticker is the pack icon." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El primer sticker es el ícono del pack."
+          }
+        }
+      }
+    },
+    "The microphone is busy." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El micrófono está ocupado."
+          }
+        }
+      }
+    },
+    "The pack isn't ready yet." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El pack todavía no está listo."
+          }
+        }
+      }
+    },
+    "The sticker will be silent." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "El sticker va a quedar en silencio."
+          }
+        }
+      }
+    },
+    "The whole photo comes back. You can undo this." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Vuelve la foto completa. Podés deshacerlo."
+          }
+        }
+      }
+    },
+    "There's nothing to export yet." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Todavía no hay nada para exportar."
+          }
+        }
+      }
+    },
+    "This discards the items in the queue and any edits you made to them." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto descarta los elementos de la cola y cualquier edición que hayas hecho."
+          }
+        }
+      }
+    },
+    "This is the pack icon" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este es el ícono del pack"
+          }
+        }
+      }
+    },
+    "This item was removed from the queue." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este elemento se quitó de la cola."
+          }
+        }
+      }
+    },
+    "This pack couldn't be imported." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo importar este pack."
+          }
+        }
+      }
+    },
+    "This removes the pack and its %lld stickers. You can't undo this." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Esto elimina el pack y sus %lld stickers. No se puede deshacer."
+          }
+        }
+      }
+    },
+    "This sound is over 1 MB. Try a shorter range." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sonido supera 1 MB. Probá con un tramo más corto."
+          }
+        }
+      }
+    },
+    "This sound is saved. It can't be previewed here." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sonido está guardado. No se puede reproducir acá."
+          }
+        }
+      }
+    },
+    "This video has no audio." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este video no tiene audio."
+          }
+        }
+      }
+    },
+    "This video has no audio. Record one or choose a file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este video no tiene audio. Grabá uno o elegí un archivo."
+          }
+        }
+      }
+    },
+    "Tools" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Herramientas"
+          }
+        }
+      }
+    },
+    "Trimmed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Recortado"
+          }
+        }
+      }
+    },
+    "Untitled Pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pack sin título"
+          }
+        }
+      }
+    },
+    "Use Subjects" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usar sujetos"
+          }
+        }
+      }
+    },
+    "Used by Stickreate" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usado por Stickreate"
+          }
+        }
+      }
+    },
+    "Using audio from the video. Turn the switch off to trim it freely." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usás el audio del video. Apagá el interruptor para recortarlo libre."
+          }
+        }
+      }
+    },
+    "Video audio" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Audio del video"
+          }
+        }
+      }
+    },
+    "View Pack" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ver pack"
+          }
+        }
+      }
+    },
+    "Volume" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Volumen"
+          }
+        }
+      }
+    },
+    "Waiting" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "En espera"
+          }
+        }
+      }
+    },
+    "WhatsApp can't mix types, so this exports as two packs." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WhatsApp no permite mezclar tipos, así que se exporta como dos packs."
+          }
+        }
+      }
+    },
+    "Zoom In" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Acercar"
+          }
+        }
+      }
+    },
+    "Zoom Out" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Alejar"
+          }
+        }
+      }
+    },
+    "empty" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "vacío"
+          }
+        }
+      }
+    },
+    "mixed" : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "mixto"
           }
         }
       }

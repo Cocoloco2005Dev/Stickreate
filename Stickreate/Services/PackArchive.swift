@@ -61,9 +61,36 @@ enum PackArchive {
     private static let zipMagic: [UInt8] = [0x50, 0x4B]
 
     /// Decompression caps aligned to WhatsApp: a sticker entry can't exceed the
-    /// animated budget, and a full archive can't exceed 30 of them plus a tray.
+    /// animated budget, an optional sound entry can't exceed 1 MB, and a full
+    /// archive can't exceed 30 of each plus a tray.
     private static let maxEntryBytes = Limits.maxAnimatedBytes
-    private static let maxTotalBytes = Limits.maxStickers * Limits.maxAnimatedBytes + Limits.maxTrayBytes
+    private static let maxSoundBytes = SoundClip.maxBytes
+    private static let maxTotalBytes = Limits.maxStickers * (Limits.maxAnimatedBytes + SoundClip.maxBytes)
+        + Limits.maxTrayBytes
+
+    /// Optional companion-audio manifest. Absent in every pack exported before
+    /// sound existed, so its absence is never an error.
+    private static let soundManifestPath = "sounds.json"
+
+    private struct SoundManifest: Codable {
+        var sounds: [SoundEntry]
+    }
+
+    private struct SoundEntry: Codable {
+        var imageFile: String
+        var audioFile: String
+        var duration: TimeInterval
+        var source: SoundClip.Source
+        var container: SoundClip.Container
+
+        enum CodingKeys: String, CodingKey {
+            case imageFile = "image_file"
+            case audioFile = "audio_file"
+            case duration
+            case source
+            case container
+        }
+    }
 
     // MARK: - Public API
 
@@ -91,6 +118,10 @@ enum PackArchive {
             throw Failure.failed(String(localized: "Couldn't build the pack manifest."))
         }
 
+        let sounds: [(index: Int, clip: SoundClip)] = pack.stickers.enumerated().compactMap { index, sticker in
+            sticker.sound.map { (index: index, clip: $0) }
+        }
+
         let temporary = FileManager.default.temporaryDirectory
             .appendingPathComponent("pack-\(UUID().uuidString)")
             .appendingPathExtension("zip")
@@ -106,6 +137,27 @@ enum PackArchive {
                 try add(archive, path: "cover.png", data: cover, compressed: false)
                 for (index, sticker) in pack.stickers.enumerated() {
                     try add(archive, path: "\(index + 1).webp", data: sticker.stickerData, compressed: false)
+                }
+                if !sounds.isEmpty {
+                    let entries = sounds.map { entry in
+                        SoundEntry(
+                            imageFile: "\(entry.index + 1).webp",
+                            audioFile: soundPath(entry.index + 1, entry.clip.container),
+                            duration: entry.clip.duration,
+                            source: entry.clip.source,
+                            container: entry.clip.container
+                        )
+                    }
+                    let soundData = try JSONEncoder().encode(SoundManifest(sounds: entries))
+                    try add(archive, path: soundManifestPath, data: soundData, compressed: true)
+                    for entry in sounds {
+                        try add(
+                            archive,
+                            path: soundPath(entry.index + 1, entry.clip.container),
+                            data: entry.clip.data,
+                            compressed: false
+                        )
+                    }
                 }
                 try add(archive, path: "author.txt", data: Data(pack.publisher.utf8), compressed: true)
                 try add(archive, path: "title.txt", data: Data(pack.name.utf8), compressed: true)
@@ -248,22 +300,34 @@ enum PackArchive {
         guard total <= Int64(maxTotalBytes) else { throw Failure.payloadTooLarge }
 
         if let manifest = archive["contents.json"] {
-            return try importManifest(try read(archive, manifest), archive: archive)
+            return try importManifest(
+                try read(archive, manifest),
+                archive: archive,
+                sounds: readSoundManifest(archive)
+            )
         }
         return [try importCommunity(archive)]
     }
 
-    private static func importManifest(_ data: Data, archive: Archive) throws -> [StickerPack] {
+    private static func importManifest(
+        _ data: Data,
+        archive: Archive,
+        sounds: [String: SoundEntry]
+    ) throws -> [StickerPack] {
         guard let object = try? JSONSerialization.jsonObject(with: data),
               let root = object as? [String: Any],
               let packs = root["sticker_packs"] as? [[String: Any]],
               !packs.isEmpty else {
             throw Failure.invalid
         }
-        return try packs.map { try importManifestPack($0, archive: archive) }
+        return try packs.map { try importManifestPack($0, archive: archive, sounds: sounds) }
     }
 
-    private static func importManifestPack(_ pack: [String: Any], archive: Archive) throws -> StickerPack {
+    private static func importManifestPack(
+        _ pack: [String: Any],
+        archive: Archive,
+        sounds: [String: SoundEntry]
+    ) throws -> StickerPack {
         let name = (pack["name"] as? String) ?? "Imported Pack"
         let publisher = (pack["publisher"] as? String) ?? "Unknown"
         let tray = (pack["tray_image_file"] as? String)
@@ -293,7 +357,8 @@ enum PackArchive {
                     emojis: Array(emojis.prefix(Limits.maxEmojisPerSticker)),
                     stickerData: imageData,
                     previewData: makePreview(imageData, fallback: tray),
-                    source: nil
+                    source: nil,
+                    sound: sound(for: file, archive: archive, sounds: sounds)
                 )
             )
         }
@@ -340,6 +405,60 @@ enum PackArchive {
         }
         guard kinds.count <= 1 else { throw Failure.mixedKinds }
         return StickerPack(name: name, publisher: publisher, stickers: stickers)
+    }
+
+    // MARK: - Import: companion sound
+
+    /// Reads an optional sound for one image entry. A missing, oversized or
+    /// corrupt sound is dropped; it never fails the whole pack import.
+    private static func sound(
+        for imageFile: String,
+        archive: Archive,
+        sounds: [String: SoundEntry]
+    ) -> SoundClip? {
+        guard let entry = sounds[imageFile],
+              let archiveEntry = archive[entry.audioFile],
+              let data = try? readSound(archive, archiveEntry),
+              !data.isEmpty else {
+            return nil
+        }
+        return SoundClip(
+            duration: entry.duration,
+            source: entry.source,
+            container: entry.container,
+            data: data
+        )
+    }
+
+    private static func readSoundManifest(_ archive: Archive) -> [String: SoundEntry] {
+        guard let manifestEntry = archive[soundManifestPath],
+              let data = try? read(archive, manifestEntry),
+              let manifest = try? JSONDecoder().decode(SoundManifest.self, from: data) else {
+            return [:]
+        }
+        var map: [String: SoundEntry] = [:]
+        for entry in manifest.sounds where map[entry.imageFile] == nil {
+            map[entry.imageFile] = entry
+        }
+        return map
+    }
+
+    private static func soundPath(_ index: Int, _ container: SoundClip.Container) -> String {
+        "sounds/\(index).\(container.fileExtension)"
+    }
+
+    /// Sound entries have their own 1 MB cap; the sticker cap is smaller.
+    private static func readSound(_ archive: Archive, _ entry: Entry) throws -> Data {
+        guard Int64(entry.uncompressedSize) <= Int64(maxSoundBytes) else {
+            throw Failure.payloadTooLarge
+        }
+        var data = Data()
+        _ = try archive.extract(entry, consumer: { chunk in
+            data.append(chunk)
+            if data.count > maxSoundBytes { throw Failure.payloadTooLarge }
+        })
+        guard data.count <= maxSoundBytes else { throw Failure.payloadTooLarge }
+        return data
     }
 
     // MARK: - Import: legacy JSON

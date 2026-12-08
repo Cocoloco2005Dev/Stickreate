@@ -320,12 +320,16 @@ struct PackEditorView: View {
 
     private func actions(for item: StickerItem, at index: Int, in pack: StickerPack) -> StickerCellActions {
         let id = item.id
+        let hasSound = item.sound != nil
 
         var editAction: (() -> Void)?
         if item.source != nil { editAction = { edit(id) } }
 
         var soundAction: (() -> Void)?
         if item.kind == .animated { soundAction = { addSound(id) } }
+
+        var removeSoundAction: (() -> Void)?
+        if hasSound { removeSoundAction = { removeSound(id) } }
 
         var earlierAction: (() -> Void)?
         if index > 0 { earlierAction = { move(id, by: -1) } }
@@ -344,18 +348,15 @@ struct PackEditorView: View {
             edit: editAction,
             emojis: { sheet = .emojis(id) },
             addSound: soundAction,
+            removeSound: removeSoundAction,
             moveEarlier: earlierAction,
             moveLater: laterAction,
             setCover: coverAction,
             duplicate: duplicateAction,
             delete: { activeAlert = .deleteSticker(id) },
-            soundTitle: hasSound(item) ? "Edit Sound" : "Add Sound"
+            soundTitle: hasSound ? "Edit Sound" : "Add Sound"
         )
     }
-
-    /// Stickers don't carry a sound in the model yet, so every animated sticker
-    /// offers "Add Sound". Flip this once `StickerItem` stores a clip.
-    private func hasSound(_ item: StickerItem) -> Bool { false }
 
     // MARK: - Bottom bar
 
@@ -620,9 +621,8 @@ struct PackEditorView: View {
             }
 
         case .sound(let item):
-            SoundEditorView(source: soundSource(for: item)) { _ in
-                // Stickers don't store a sound clip yet; the editor still
-                // handles saving or sharing its own export.
+            SoundEditorView(source: soundSource(for: item)) { clip in
+                store.setSound(clip, for: item.id, in: packID)
             }
 
         case .new(let dropped):
@@ -654,6 +654,9 @@ struct PackEditorView: View {
     }
 
     private func soundSource(for item: StickerItem) -> SoundEditSource {
+        if let clip = item.sound {
+            return .attached(clip, animated: item.stickerData, animationDuration: 0)
+        }
         if let source = item.source, case .video = source {
             return .video(
                 url: StickerSourceStore.url(for: source),
@@ -696,6 +699,11 @@ struct PackEditorView: View {
     private func addSound(_ id: UUID) {
         guard let item = item(id), item.kind == .animated else { return }
         cover = .sound(item)
+    }
+
+    private func removeSound(_ id: UUID) {
+        store.setSound(nil, for: id, in: packID)
+        selectionPulse += 1
     }
 
     private func setCover(_ id: UUID) {

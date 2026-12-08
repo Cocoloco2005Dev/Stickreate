@@ -29,7 +29,8 @@ struct VideoTrimView: View {
 
     @State private var lower: TimeInterval = 0
     @State private var upper: TimeInterval = 0
-    @State private var fps: Double = 0
+    /// Starts on the default from Settings; Auto (0) is still one tap away.
+    @State private var fps: Double = Double(SettingsDefaults.defaultFPS)
 
     @State private var cropRect = CropGeometry.fullRect
     @State private var cropRatio: CropRatio = .free
@@ -213,8 +214,8 @@ struct VideoTrimView: View {
     private var fpsPicker: some View {
         Picker("Frame rate", selection: $fps) {
             Text("Auto").tag(0.0)
-            ForEach([12.0, 15.0, 20.0, 24.0], id: \.self) { value in
-                Text("\(Int(value)) fps").tag(value)
+            ForEach(SettingsStore.frameRateChoices, id: \.self) { rate in
+                Text("\(rate) fps").tag(Double(rate))
             }
         }
         .pickerStyle(.menu)

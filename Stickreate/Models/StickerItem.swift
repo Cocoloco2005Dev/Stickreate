@@ -11,6 +11,9 @@ struct StickerItem: Identifiable, Hashable, Codable, Sendable {
     /// Original media for re-editing; `nil` for stickers saved before sources
     /// existed (optional so older persisted packs still decode).
     var source: StickerSource?
+    /// Optional companion sound. `nil` for every existing sticker and for
+    /// silent ones, so the synthesized decoder keeps accepting old data.
+    var sound: SoundClipRef?
 
     init(
         id: UUID = UUID(),
@@ -18,7 +21,8 @@ struct StickerItem: Identifiable, Hashable, Codable, Sendable {
         emojis: [String] = [],
         stickerData: Data,
         previewData: Data,
-        source: StickerSource? = nil
+        source: StickerSource? = nil,
+        sound: SoundClipRef? = nil
     ) {
         self.id = id
         self.kind = kind
@@ -26,5 +30,6 @@ struct StickerItem: Identifiable, Hashable, Codable, Sendable {
         self.stickerData = stickerData
         self.previewData = previewData
         self.source = source
+        self.sound = sound
     }
 }

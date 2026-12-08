@@ -44,6 +44,8 @@ struct StickerCellActions {
     var edit: (() -> Void)?
     var emojis: () -> Void
     var addSound: (() -> Void)?
+    /// Only offered when the sticker already carries a clip.
+    var removeSound: (() -> Void)?
     var moveEarlier: (() -> Void)?
     var moveLater: (() -> Void)?
     var setCover: (() -> Void)?
@@ -125,6 +127,15 @@ struct StickerCell: View {
                     .padding(5)
                     .background(DS.ColorRole.mediaScrim, in: Circle())
             }
+
+            if item.sound != nil {
+                Image(systemName: "speaker.wave.2.fill")
+                    .font(DS.TextRole.badge)
+                    .foregroundStyle(.white)
+                    .padding(5)
+                    .background(DS.ColorRole.mediaScrim, in: Circle())
+                    .accessibilityIdentifier("pack.soundBadge")
+            }
         }
         .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(DS.Space.sm)
@@ -164,6 +175,10 @@ struct StickerCell: View {
             Button(actions.soundTitle, systemImage: "speaker.wave.2", action: addSound)
         }
 
+        if let removeSound = actions.removeSound {
+            Button("Remove Sound", systemImage: "speaker.slash", role: .destructive, action: removeSound)
+        }
+
         if includeMoves {
             if let moveEarlier = actions.moveEarlier {
                 Button("Move Earlier", systemImage: "arrow.left", action: moveEarlier)
@@ -193,6 +208,7 @@ struct StickerCell: View {
         if !item.emojis.isEmpty {
             parts.append("emojis \(item.emojis.joined(separator: " "))")
         }
+        if item.sound != nil { parts.append("with sound") }
         return parts.joined(separator: ", ")
     }
 }

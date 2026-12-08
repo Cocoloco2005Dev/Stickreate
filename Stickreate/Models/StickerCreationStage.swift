@@ -7,6 +7,8 @@ enum StickerCreationStage: Equatable, Sendable {
     case extracting(Double)   // frame extraction, 0...1
     case cutting(Double)      // Vision subject lift, 0...1
     case compressing(Double)  // WebP encode, 0...1
+    /// WebP size optimization whose remaining work cannot be measured.
+    case optimizing
     case saving
     case done
 
@@ -20,6 +22,8 @@ enum StickerCreationStage: Equatable, Sendable {
             "Intelligent Cut… \(Self.percent(progress))%"
         case .compressing(let progress):
             "Optimizing WebP… \(Self.percent(progress))%"
+        case .optimizing:
+            "Optimizing WebP…"
         case .saving:
             "Saving…"
         case .done:
@@ -30,7 +34,7 @@ enum StickerCreationStage: Equatable, Sendable {
     /// `0...1` when the stage is determinate, `nil` for indeterminate stages.
     var fraction: Double? {
         switch self {
-        case .loading, .saving:
+        case .loading, .optimizing, .saving:
             nil
         case .extracting(let progress), .cutting(let progress), .compressing(let progress):
             min(max(progress, 0), 1)

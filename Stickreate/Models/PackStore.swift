@@ -135,6 +135,16 @@ final class PackStore {
         if let source = sticker.source {
             media.append(StickerSourceStore.url(for: source))
         }
+        if let sound = sticker.sound {
+            media.append(
+                PackStorage.soundURL(
+                    packID: packID,
+                    stickerID: stickerID,
+                    container: sound.container,
+                    in: directory
+                )
+            )
+        }
         commit(previous: previous, removing: media)
     }
 
@@ -149,7 +159,11 @@ final class PackStore {
         let previous = packs
 
         if let index = stickers.firstIndex(where: { $0.id == sticker.id }) {
-            packs[packIndex].stickers[index] = sticker
+            var updated = sticker
+            // Re-encoding an edit rebuilds the item without its sound; keep the
+            // one already attached so adjusting a sticker never mutes it.
+            if updated.sound == nil { updated.sound = stickers[index].sound }
+            packs[packIndex].stickers[index] = updated
         } else if let source = sticker.source,
                   let index = stickers.firstIndex(where: { $0.source == source }) {
             let existing = stickers[index]
@@ -159,11 +173,24 @@ final class PackStore {
                 emojis: sticker.emojis,
                 stickerData: sticker.stickerData,
                 previewData: sticker.previewData,
-                source: sticker.source
+                source: sticker.source,
+                sound: sticker.sound ?? existing.sound
             )
         } else {
             return
         }
+        commit(previous: previous)
+    }
+
+    /// Attaches (`sound != nil`) or removes a sticker's companion sound.
+    ///
+    /// The persisted blob follows the manifest: `PackPersistence` deletes the
+    /// old file when the new sticker has none, and writes the new container.
+    func setSound(_ sound: SoundClip?, for stickerID: UUID, in packID: UUID) {
+        guard let packIndex = packs.firstIndex(where: { $0.id == packID }),
+              let stickerIndex = packs[packIndex].stickers.firstIndex(where: { $0.id == stickerID }) else { return }
+        let previous = packs
+        packs[packIndex].stickers[stickerIndex].sound = sound
         commit(previous: previous)
     }
 
@@ -221,7 +248,9 @@ final class PackStore {
             emojis: original.emojis,
             stickerData: original.stickerData,
             previewData: original.previewData,
-            source: copiedSource
+            source: copiedSource,
+            // The bytes are shared; the copy gets its own file under its id.
+            sound: original.sound
         )
         packs[packIndex].stickers.insert(copy, at: stickerIndex + 1)
         commit(previous: previous)
@@ -233,7 +262,8 @@ final class PackStore {
         let previous = packs
         var media = [
             PackStorage.packStickerDirectory(packID: packID, in: directory),
-            PackStorage.packPreviewDirectory(packID: packID, in: directory)
+            PackStorage.packPreviewDirectory(packID: packID, in: directory),
+            PackStorage.packSoundDirectory(packID: packID, in: directory)
         ]
         media.append(contentsOf: pack.stickers.compactMap { sticker in
             sticker.source.map { StickerSourceStore.url(for: $0) }

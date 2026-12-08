@@ -3,14 +3,10 @@ import UIKit
 import ImageIO
 
 /// Whether to ask Original vs Intelligent Cut for each photo. Mirrors the
-/// Settings toggle "Ask About Background" (default on). One place to change if
-/// the settings store gets a typed property for it.
+/// Settings toggle; key and default come from `SettingsDefaults` so there is
+/// one owner for both.
 enum CreateSettings {
-    static let askAboutBackgroundKey = "stickreate.askAboutBackground"
-
-    static var askAboutBackground: Bool {
-        UserDefaults.standard.object(forKey: askAboutBackgroundKey) as? Bool ?? true
-    }
+    static var askAboutBackground: Bool { SettingsDefaults.askAboutBackground }
 }
 
 /// Image helpers for the Create screens.

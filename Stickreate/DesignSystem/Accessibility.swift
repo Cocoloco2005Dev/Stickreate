@@ -10,6 +10,7 @@ extension StickerCreationStage {
         case .extracting: "Extracting frames"
         case .cutting: "Intelligent Cut"
         case .compressing: "Optimizing"
+        case .optimizing: "Optimizing"
         case .saving: "Saving"
         case .done: "Done"
         }

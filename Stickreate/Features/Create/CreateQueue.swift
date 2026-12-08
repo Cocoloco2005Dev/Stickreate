@@ -401,6 +401,7 @@ final class CreateQueue {
         case .extracting: name = String(localized: "Extracting frames")
         case .cutting: name = String(localized: "Intelligent Cut")
         case .compressing: name = String(localized: "Optimizing WebP")
+        case .optimizing: name = String(localized: "Optimizing WebP")
         case .saving: name = String(localized: "Saving")
         case .done: return
         }
