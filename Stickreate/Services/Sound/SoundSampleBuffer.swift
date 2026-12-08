@@ -50,7 +50,7 @@ enum SoundSampleBuffer {
             blockBufferAllocator: kCFAllocatorDefault,
             blockBufferMemoryAllocator: kCFAllocatorDefault,
             flags: 0,
-            bufferList: audioBufferList.unsafeMutablePointer
+            bufferList: UnsafePointer(audioBufferList)
         )
         guard setStatus == 0 else { return nil }
         return sampleBuffer
