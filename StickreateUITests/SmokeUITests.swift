@@ -37,7 +37,7 @@ final class SmokeUITests: XCTestCase {
         snap("03-add-sticker-sheet")
 
         addSheet.buttons["Cancel"].tap()
-        XCTAssertTrue(addSheet.waitForNonExistence(withTimeout: 15), "cancelling the sheet did not close it")
+        XCTAssertTrue(addSheet.waitForNonExistence(timeout: 15), "cancelling the sheet did not close it")
 
         backToLibrary()
         snap("04-library-with-pack")

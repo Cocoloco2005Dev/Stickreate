@@ -8,7 +8,7 @@
 [CmdletBinding()]
 param(
     [string]$Branch = "rework",
-    [string]$Workflow = "ios-fast.yml",
+    [string]$WorkflowName = "iOS Fast Verify",
     [int]$TimeoutMinutes = 30
 )
 
@@ -39,15 +39,15 @@ try {
     $run = $null
     $deadline = (Get-Date).AddSeconds(90)
     while (-not $run -and (Get-Date) -lt $deadline) {
-        $json = gh run list --workflow=$Workflow --branch=$Branch --limit 10 --json databaseId,status,conclusion,headSha,createdAt,url
+        $json = gh run list --branch=$Branch --limit 10 --json databaseId,status,conclusion,headSha,createdAt,url,workflowName
         if ($LASTEXITCODE -eq 0 -and $json) {
             $runs = $json | ConvertFrom-Json
-            $run = $runs | Where-Object { $_.headSha -eq $head } |
+            $run = $runs | Where-Object { $_.headSha -eq $head -and $_.workflowName -eq $WorkflowName } |
                 Sort-Object { [datetime]$_.createdAt } -Descending | Select-Object -First 1
         }
         if (-not $run) { Start-Sleep -Seconds 5 }
     }
-    if (-not $run) { Stop-WithError "no $Workflow run for $head on $Branch" }
+    if (-not $run) { Stop-WithError "no '$WorkflowName' run for $head on $Branch" }
 
     $runId = $run.databaseId
     $runUrl = $run.url
