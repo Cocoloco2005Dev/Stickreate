@@ -749,7 +749,7 @@ struct SoundEditorView: View {
         }
     }
 
-    private var summaryRow(symbol: String, title: String, value: String) -> some View {
+    private func summaryRow(symbol: String, title: String, value: String) -> some View {
         HStack(spacing: DS.Space.sm) {
             Label(title, systemImage: symbol)
                 .font(DS.TextRole.supporting)
