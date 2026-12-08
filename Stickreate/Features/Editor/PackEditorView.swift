@@ -611,6 +611,7 @@ struct PackEditorView: View {
 
 // MARK: - Previews
 
+@MainActor
 private func editorPreviewStore() -> (PackStore, UUID) {
     let store = PackStore()
     let pack = store.createPack(named: "Cats")
@@ -619,6 +620,7 @@ private func editorPreviewStore() -> (PackStore, UUID) {
 
 /// A pack long enough to expose title truncation, with enough stickers that the
 /// export primary (now icon-only) is present.
+@MainActor
 private func exportablePreviewStore() -> (PackStore, UUID) {
     let store = PackStore()
     let stickers = (0..<3).map { _ in

@@ -233,6 +233,7 @@ struct ExportSheet: View {
 
 // MARK: - Previews
 
+@MainActor
 private func exportPreviewStore() -> (PackStore, UUID) {
     let store = PackStore()
     let stickers = (0..<6).map { _ in

@@ -987,6 +987,7 @@ private struct QueueThumbnail: View {
 
 // MARK: - Previews
 
+@MainActor
 private func addSheetPreviewStore() -> (PackStore, UUID) {
     let store = PackStore()
     let pack = store.createPack(named: "Cats")
