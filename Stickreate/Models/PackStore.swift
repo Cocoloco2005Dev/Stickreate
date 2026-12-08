@@ -2,6 +2,16 @@ import Observation
 import Foundation
 
 /// Owns the user's packs and persists them to disk in the app's Documents folder.
+///
+/// The store is a `@MainActor` observable facade: it mutates `packs`
+/// synchronously so SwiftUI updates immediately, then hands an immutable
+/// snapshot to `PackPersistence` (an actor) for off-main writes. If a write
+/// fails, the mutation is rolled back to the snapshot taken before it.
+///
+/// Layout and migration live in `PackStorage`. On disk:
+/// `packs.json` is metadata only, sticker bytes live in `Stickers/` and
+/// `Previews/`, and `packs.json.bak` holds the last readable manifest.
+@MainActor
 @Observable
 final class PackStore {
     /// One store shared by RootView and the library so they present the same data.
@@ -14,26 +24,39 @@ final class PackStore {
     /// observes it and presents it in an alert.
     var persistenceError: String?
 
-    /// Set when `load()` had to quarantine a corrupt file. Suppresses the orphan
-    /// sweep, since `packs` may then be a partial or recovered view of the library.
-    private var recoveredFromCorruptFile = false
+    /// True only after a manifest was decoded completely (or written by a
+    /// successful save). Orphan cleanup refuses to run otherwise: an empty or
+    /// partial `packs` would make every source look orphaned.
+    private(set) var canRepairOrphans = false
 
     private let directory: URL
+    private let persistence: PackPersistence
 
-    private var fileURL: URL {
-        directory.appendingPathComponent("packs.json", isDirectory: false)
-    }
+    /// True when the current `packs.json` may be rotated into `.bak`. A manifest
+    /// that was recovered from a backup (or salvaged per pack) must never replace
+    /// the last good backup.
+    @ObservationIgnored private var fileIsKnownGood = false
 
-    private var backupURL: URL {
-        directory.appendingPathComponent("packs.json.bak", isDirectory: false)
-    }
+    @ObservationIgnored private var saveTask: Task<Void, Never>?
+    @ObservationIgnored private var saveGeneration = 0
 
     /// `directory` is injectable so tests can point the store at a temp folder;
     /// production uses the app's Documents directory.
+    ///
+    /// Loading stays synchronous because the store must be usable as soon as it
+    /// is constructed. It reads the metadata manifest and the per-sticker blobs;
+    /// writes after launch happen on `PackPersistence`.
     init(directory: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]) {
+        let outcome = PackStorage.load(in: directory)
         self.directory = directory
-        load()
-        reconcileSources()
+        self.persistence = PackPersistence(
+            lastSaved: PackStorage.index(outcome.packs),
+            filesAreConsistent: outcome.blobsMatchFiles
+        )
+        self.packs = outcome.packs
+        self.persistenceError = outcome.message
+        self.canRepairOrphans = outcome.isComplete
+        self.fileIsKnownGood = outcome.isKnownGood
     }
 
     /// Clears the current persistence message, e.g. after the alert is dismissed.
@@ -46,8 +69,9 @@ final class PackStore {
     @discardableResult
     func createPack(named name: String = "Untitled Pack") -> StickerPack {
         let pack = StickerPack(name: name)
+        let previous = packs
         packs.append(pack)
-        persist()
+        commit(previous: previous)
         return pack
     }
 
@@ -55,18 +79,23 @@ final class PackStore {
     ///
     /// Imported packs may hold fewer than WhatsApp's minimum of 3, so the
     /// minimum isn't enforced here — but a pack must be non-empty, within
-    /// `Limits.maxStickers`, and single-kind. Rejected packs aren't stored and
-    /// are surfaced through `persistenceError`.
+    /// `Limits.maxStickers`, and single-kind. Rejected packs aren't stored; their
+    /// already-copied source files are deleted and the reason is surfaced through
+    /// `persistenceError`.
     @discardableResult
     func importPack(_ pack: StickerPack) -> Bool {
         guard !pack.stickers.isEmpty,
               pack.stickers.count <= Limits.maxStickers,
               !pack.isMixed else {
-            persistenceError = "This pack couldn't be imported: it's empty, too large, or mixes sticker types."
+            deleteUnreferencedSources(in: pack)
+            persistenceError = String(
+                localized: "This pack couldn't be imported: it's empty, too large, or mixes sticker types."
+            )
             return false
         }
+        let previous = packs
         packs.append(pack)
-        persist()
+        commit(previous: previous)
         return true
     }
 
@@ -86,19 +115,27 @@ final class PackStore {
             throw StickerPack.ValidationError.tooMany(Limits.maxStickers)
         }
 
+        let previous = packs
         pack.stickers.append(item)
         packs[index] = pack
-        persist()
+        commit(previous: previous)
     }
 
+    /// Removes a sticker and, once the new manifest is safely written, its media.
     func removeSticker(_ stickerID: UUID, from packID: UUID) {
-        guard let index = packs.firstIndex(where: { $0.id == packID }),
-              let stickerIndex = packs[index].stickers.firstIndex(where: { $0.id == stickerID }) else { return }
-        if let source = packs[index].stickers[stickerIndex].source {
-            StickerSourceStore.delete(source)
+        guard let packIndex = packs.firstIndex(where: { $0.id == packID }),
+              let stickerIndex = packs[packIndex].stickers.firstIndex(where: { $0.id == stickerID }) else { return }
+
+        let previous = packs
+        let sticker = packs[packIndex].stickers.remove(at: stickerIndex)
+        var media = [
+            PackStorage.stickerURL(packID: packID, stickerID: stickerID, in: directory),
+            PackStorage.previewURL(packID: packID, stickerID: stickerID, in: directory)
+        ]
+        if let source = sticker.source {
+            media.append(StickerSourceStore.url(for: source))
         }
-        packs[index].stickers.remove(at: stickerIndex)
-        persist()
+        commit(previous: previous, removing: media)
     }
 
     /// Replaces a sticker in place, keeping its order.
@@ -109,6 +146,7 @@ final class PackStore {
     func updateSticker(_ sticker: StickerItem, in packID: UUID) {
         guard let packIndex = packs.firstIndex(where: { $0.id == packID }) else { return }
         let stickers = packs[packIndex].stickers
+        let previous = packs
 
         if let index = stickers.firstIndex(where: { $0.id == sticker.id }) {
             packs[packIndex].stickers[index] = sticker
@@ -126,13 +164,14 @@ final class PackStore {
         } else {
             return
         }
-        persist()
+        commit(previous: previous)
     }
 
     /// Reorders stickers, e.g. from a SwiftUI `ForEach` `.onMove`.
     func moveStickers(in packID: UUID, fromOffsets: IndexSet, toOffset: Int) {
         guard let index = packs.firstIndex(where: { $0.id == packID }) else { return }
         var stickers = packs[index].stickers
+        let previous = packs
 
         let moving = fromOffsets.sorted().map { stickers[$0] }
         for offset in fromOffsets.sorted(by: >) {
@@ -143,7 +182,7 @@ final class PackStore {
         stickers.insert(contentsOf: moving, at: insertion)
 
         packs[index].stickers = stickers
-        persist()
+        commit(previous: previous)
     }
 
     /// Moves a sticker to index 0 so it becomes the pack's tray/cover image.
@@ -151,20 +190,32 @@ final class PackStore {
         guard let packIndex = packs.firstIndex(where: { $0.id == packID }),
               let stickerIndex = packs[packIndex].stickers.firstIndex(where: { $0.id == stickerID }),
               stickerIndex != 0 else { return }
+        let previous = packs
         let sticker = packs[packIndex].stickers.remove(at: stickerIndex)
         packs[packIndex].stickers.insert(sticker, at: 0)
-        persist()
+        commit(previous: previous)
     }
 
     /// Duplicates a sticker next to the original with a new id. The source file
-    /// is copied too, so deleting one copy can't remove the other's media.
+    /// is copied too, so deleting one copy can't remove the other's media. If the
+    /// copy fails, nothing is inserted — a copy with no source would silently be
+    /// uneditable.
     func duplicateSticker(_ stickerID: UUID, in packID: UUID) {
         guard let packIndex = packs.firstIndex(where: { $0.id == packID }),
               let stickerIndex = packs[packIndex].stickers.firstIndex(where: { $0.id == stickerID }),
               packs[packIndex].stickers.count < Limits.maxStickers else { return }
 
         let original = packs[packIndex].stickers[stickerIndex]
-        let copiedSource = original.source.flatMap { StickerSourceStore.duplicate($0) }
+        var copiedSource: StickerSource?
+        if let source = original.source {
+            guard let copy = StickerSourceStore.duplicate(source) else {
+                persistenceError = String(localized: "Couldn't duplicate this sticker.")
+                return
+            }
+            copiedSource = copy
+        }
+
+        let previous = packs
         let copy = StickerItem(
             kind: original.kind,
             emojis: original.emojis,
@@ -173,33 +224,38 @@ final class PackStore {
             source: copiedSource
         )
         packs[packIndex].stickers.insert(copy, at: stickerIndex + 1)
-        persist()
+        commit(previous: previous)
     }
 
+    /// Removes a pack and, once the new manifest is safely written, its media.
     func removePack(_ packID: UUID) {
-        if let pack = packs.first(where: { $0.id == packID }) {
-            for sticker in pack.stickers {
-                if let source = sticker.source {
-                    StickerSourceStore.delete(source)
-                }
-            }
-        }
+        guard let pack = packs.first(where: { $0.id == packID }) else { return }
+        let previous = packs
+        var media = [
+            PackStorage.packStickerDirectory(packID: packID, in: directory),
+            PackStorage.packPreviewDirectory(packID: packID, in: directory)
+        ]
+        media.append(contentsOf: pack.stickers.compactMap { sticker in
+            sticker.source.map { StickerSourceStore.url(for: $0) }
+        })
         packs.removeAll { $0.id == packID }
-        persist()
+        commit(previous: previous, removing: media)
     }
 
     func rename(_ packID: UUID, to name: String) {
         guard let index = packs.firstIndex(where: { $0.id == packID }) else { return }
+        let previous = packs
         packs[index].name = name
-        persist()
+        commit(previous: previous)
     }
 
     /// Assigns (or clears) a pack's folder. Blank strings clear the folder.
     func setFolder(_ folder: String?, for packID: UUID) {
         guard let index = packs.firstIndex(where: { $0.id == packID }) else { return }
         let trimmed = folder?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let previous = packs
         packs[index].folder = (trimmed?.isEmpty ?? true) ? nil : trimmed
-        persist()
+        commit(previous: previous)
     }
 
     /// All distinct, non-empty folders, sorted for display.
@@ -210,58 +266,24 @@ final class PackStore {
     func setEmojis(_ emojis: [String], for stickerID: UUID, in packID: UUID) {
         guard let packIndex = packs.firstIndex(where: { $0.id == packID }),
               let stickerIndex = packs[packIndex].stickers.firstIndex(where: { $0.id == stickerID }) else { return }
+        let previous = packs
         packs[packIndex].stickers[stickerIndex].emojis = Array(emojis.prefix(Limits.maxEmojisPerSticker))
-        persist()
+        commit(previous: previous)
     }
 
-    // MARK: - Persistence
-
-    private func load() {
-        // Missing packs.json is the normal first-launch case: start empty, no error.
-        guard FileManager.default.fileExists(atPath: fileURL.path) else { return }
-
-        guard let data = try? Data(contentsOf: fileURL),
-              let decoded = try? JSONDecoder().decode([StickerPack].self, from: data) else {
-            // Present but unreadable or undecodable: quarantine and recover.
-            recoverFromCorruptFile()
-            return
-        }
-
-        packs = decoded
-    }
-
-    /// Keeps the bad bytes in a quarantine copy, then either restores the last
-    /// good backup or starts empty with a message. The original is never deleted.
-    private func recoverFromCorruptFile() {
-        recoveredFromCorruptFile = true
-        let quarantineURL = directory.appendingPathComponent(quarantineFileName(), isDirectory: false)
-        try? FileManager.default.copyItem(at: fileURL, to: quarantineURL)
-
-        if let backupData = try? Data(contentsOf: backupURL),
-           let decoded = try? JSONDecoder().decode([StickerPack].self, from: backupData) {
-            packs = decoded
-            persistenceError = "Your library had to be restored from a backup."
-        } else {
-            packs = []
-            persistenceError = "Your library couldn't be read. A copy was kept as \(quarantineURL.lastPathComponent)."
-        }
-    }
-
-    /// Filename-safe ISO timestamp, e.g. `packs.corrupt-2026-10-09T12-34-56Z.json`.
-    private func quarantineFileName() -> String {
-        let timestamp = ISO8601DateFormatter().string(from: Date())
-            .replacingOccurrences(of: ":", with: "-")
-        return "packs.corrupt-\(timestamp).json"
-    }
+    // MARK: - Orphan repair
 
     /// Deletes files in `Sources/` that no pack's `sticker.source` references.
     ///
-    /// Conservative: only regular files directly inside `Sources/` are removed
-    /// (directories are left alone), and the sweep is skipped when `load()` hit
-    /// a problem — otherwise an empty/partial `packs` would make live sources
-    /// look orphaned and wipe them.
+    /// Explicit repair action only; `init` never runs it. It refuses to run
+    /// unless a manifest was decoded completely, because a missing or partially
+    /// recovered library would make every source look orphaned. Only regular
+    /// files directly inside `Sources/` are removed (directories are kept).
     func reconcileSources() {
-        guard !recoveredFromCorruptFile, persistenceError == nil else { return }
+        guard canRepairOrphans else {
+            persistenceError = String(localized: "The library isn't fully loaded, so cleanup was skipped.")
+            return
+        }
 
         let fileManager = FileManager.default
         let sourcesURL = directory.appendingPathComponent("Sources", isDirectory: true)
@@ -276,33 +298,71 @@ final class PackStore {
             guard isRegular else { continue }
             try? fileManager.removeItem(at: file)
         }
+        persistenceError = nil
     }
 
-    /// Single funnel for writes. Mutators stay non-throwing; failures surface
-    /// through `persistenceError` instead of silently resetting the library.
-    private func persist() {
-        let data: Data
-        do {
-            data = try JSONEncoder().encode(packs)
-        } catch {
-            persistenceError = "Your library couldn't be saved."
-            return
+    /// Test seam: waits until the save queued by the latest mutation finishes.
+    func waitForPendingSaves() async {
+        if let saveTask {
+            await saveTask.value
         }
+    }
 
-        // Roll the previous file to the backup with a cheap move (no read/decode).
-        // A corrupt packs.json is handled at load via quarantine, so it needn't
-        // be re-validated here.
-        let fileManager = FileManager.default
-        if fileManager.fileExists(atPath: fileURL.path) {
-            try? fileManager.removeItem(at: backupURL)
-            try? fileManager.moveItem(at: fileURL, to: backupURL)
+    // MARK: - Persistence
+
+    /// Applies a mutation snapshot to the writer. Saves are chained so writes
+    /// land in mutation order; a newer mutation never cancels an older write.
+    private func commit(previous: [StickerPack], removing media: [URL] = []) {
+        saveGeneration += 1
+        let generation = saveGeneration
+        let snapshot = packs
+        let rotate = fileIsKnownGood
+        let storeDirectory = directory
+        let writer = persistence
+        let earlier = saveTask
+
+        saveTask = Task { [weak self] in
+            if let earlier {
+                await earlier.value
+            }
+            let result = await writer.save(current: snapshot, in: storeDirectory, rotateBackup: rotate)
+            self?.finish(result, generation: generation, previous: previous, removing: media)
         }
+    }
 
-        do {
-            try data.write(to: fileURL, options: .atomic)
-            persistenceError = nil
-        } catch {
-            persistenceError = "Not enough storage — your last change wasn't saved."
+    private func finish(
+        _ result: PackPersistence.SaveResult,
+        generation: Int,
+        previous: [StickerPack],
+        removing media: [URL]
+    ) {
+        switch result {
+        case .success:
+            fileIsKnownGood = true
+            canRepairOrphans = true
+            for url in media {
+                try? FileManager.default.removeItem(at: url)
+            }
+            if generation == saveGeneration {
+                persistenceError = nil
+            }
+        case .failure(let message):
+            fileIsKnownGood = false
+            canRepairOrphans = false
+            // Only the newest mutation owns `packs`; a stale failure would undo a
+            // newer change that is already queued.
+            guard generation == saveGeneration else { return }
+            packs = previous
+            persistenceError = message
+        }
+    }
+
+    /// Deletes source files carried by a rejected import, unless another pack
+    /// already references them.
+    private func deleteUnreferencedSources(in pack: StickerPack) {
+        let referenced = Set(packs.flatMap { $0.stickers.compactMap { $0.source?.fileName } })
+        for source in pack.stickers.compactMap(\.source) where !referenced.contains(source.fileName) {
+            StickerSourceStore.delete(source)
         }
     }
 }

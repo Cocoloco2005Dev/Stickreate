@@ -2590,6 +2590,376 @@
           }
         }
       }
+    },
+    "A pack can hold at most %lld stickers." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un paquete puede tener como máximo %lld stickers."
+          }
+        }
+      }
+    },
+    "A pack can't mix static and animated stickers." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un paquete no puede mezclar stickers estáticos y animados."
+          }
+        }
+      }
+    },
+    "A pack needs at least %lld stickers." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Un paquete necesita al menos %lld stickers."
+          }
+        }
+      }
+    },
+    "Couldn't build the pack data." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron preparar los datos del paquete."
+          }
+        }
+      }
+    },
+    "Couldn't build the pack manifest." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo crear el manifiesto del paquete."
+          }
+        }
+      }
+    },
+    "Couldn't build this pack's tray icon." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo crear el ícono de bandeja de este paquete."
+          }
+        }
+      }
+    },
+    "Couldn't duplicate this sticker." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo duplicar este sticker."
+          }
+        }
+      }
+    },
+    "Couldn't save this image." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar esta imagen."
+          }
+        }
+      }
+    },
+    "Not enough storage. Your last change wasn't saved." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No hay espacio suficiente. Tu último cambio no se guardó."
+          }
+        }
+      }
+    },
+    "Nothing was selected." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se seleccionó nada."
+          }
+        }
+      }
+    },
+    "Some packs couldn't be read and were skipped." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudieron leer algunos paquetes y se omitieron."
+          }
+        }
+      }
+    },
+    "The library isn't fully loaded, so cleanup was skipped." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La biblioteca no está completamente cargada, así que se omitió la limpieza."
+          }
+        }
+      }
+    },
+    "This animated sticker has a %lld ms frame. WhatsApp needs at least 8 ms." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sticker animado tiene un cuadro de %lld ms. WhatsApp necesita al menos 8 ms."
+          }
+        }
+      }
+    },
+    "This animated sticker lasts %lld ms. WhatsApp allows up to 10 seconds." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sticker animado dura %lld ms. WhatsApp permite hasta 10 segundos."
+          }
+        }
+      }
+    },
+    "This file contains %lld sticker packs. Import them one at a time." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este archivo contiene %lld paquetes de stickers. Importalos de a uno."
+          }
+        }
+      }
+    },
+    "This file type isn't supported." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este tipo de archivo no es compatible."
+          }
+        }
+      }
+    },
+    "This isn't a valid sticker pack file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este no es un archivo de paquete de stickers válido."
+          }
+        }
+      }
+    },
+    "This pack contains a %lld × %lld sticker. WhatsApp stickers are 512 × 512." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete contiene un sticker de %lld × %lld. Los stickers de WhatsApp son de 512 × 512."
+          }
+        }
+      }
+    },
+    "This pack contains a sticker that isn't a WebP file." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete contiene un sticker que no es un archivo WebP."
+          }
+        }
+      }
+    },
+    "This pack contains a sticker that isn't a WebP file. WhatsApp sticker packs use WebP." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete contiene un sticker que no es un archivo WebP. Los paquetes de stickers de WhatsApp usan WebP."
+          }
+        }
+      }
+    },
+    "This pack couldn't be imported: it's empty, too large, or mixes sticker types." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo importar este paquete: está vacío, es demasiado grande o mezcla tipos de sticker."
+          }
+        }
+      }
+    },
+    "This pack has no stickers." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete no tiene stickers."
+          }
+        }
+      }
+    },
+    "This pack has no usable identifier." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete no tiene un identificador válido."
+          }
+        }
+      }
+    },
+    "This pack has too many stickers (WhatsApp allows up to %lld)." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete tiene demasiados stickers (WhatsApp permite hasta %lld)."
+          }
+        }
+      }
+    },
+    "This pack is too large to import." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete es demasiado grande para importarlo."
+          }
+        }
+      }
+    },
+    "This pack mixes static and animated stickers, which WhatsApp can't import." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete mezcla stickers estáticos y animados, y WhatsApp no puede importarlo."
+          }
+        }
+      }
+    },
+    "This pack mixes static and animated stickers. Export each kind separately." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete mezcla stickers estáticos y animados. Exportá cada tipo por separado."
+          }
+        }
+      }
+    },
+    "This pack was made with a newer version of Stickreate." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este paquete se creó con una versión más nueva de Stickreate."
+          }
+        }
+      }
+    },
+    "This pack's preview image is missing." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Falta la imagen de vista previa de este paquete."
+          }
+        }
+      }
+    },
+    "This sticker doesn't match the pack's static or animated type." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sticker no coincide con el tipo estático o animado del paquete."
+          }
+        }
+      }
+    },
+    "This sticker is %lld bytes, over WhatsApp's %lld-byte limit." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Este sticker pesa %lld bytes y supera el límite de %lld bytes de WhatsApp."
+          }
+        }
+      }
+    },
+    "WhatsApp isn't installed on this iPhone." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WhatsApp no está instalado en este iPhone."
+          }
+        }
+      }
+    },
+    "Your library couldn't be read." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer tu biblioteca."
+          }
+        }
+      }
+    },
+    "Your library couldn't be read. A copy was kept as %@." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo leer tu biblioteca. Se guardó una copia como %@."
+          }
+        }
+      }
+    },
+    "Your library couldn't be saved." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo guardar tu biblioteca."
+          }
+        }
+      }
+    },
+    "Your library couldn't be upgraded. A copy of the old library was kept." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No se pudo actualizar tu biblioteca. Se guardó una copia de la biblioteca anterior."
+          }
+        }
+      }
+    },
+    "Your library was restored from a backup." : {
+      "localizations" : {
+        "es" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tu biblioteca se restauró desde un respaldo."
+          }
+        }
+      }
     }
   },
   "version" : "1.0"

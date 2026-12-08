@@ -2,6 +2,7 @@ import XCTest
 import Foundation
 @testable import Stickreate
 
+@MainActor
 final class SettingsStoreTests: XCTestCase {
 
     private func freshDefaults() -> UserDefaults {

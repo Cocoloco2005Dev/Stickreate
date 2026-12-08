@@ -16,9 +16,9 @@ enum StickerSourceStore {
         var errorDescription: String? {
             switch self {
             case .unsupported:
-                "This file type isn't supported."
+                String(localized: "This file type isn't supported.")
             case .empty:
-                "Nothing was selected."
+                String(localized: "Nothing was selected.")
             case .failed(let message):
                 message
             }
@@ -136,7 +136,7 @@ enum StickerSourceStore {
     static func saveImage(_ image: UIImage, id: UUID) throws -> StickerSource {
         let upright = image.upNormalized() ?? image
         guard let data = upright.jpegData(compressionQuality: 0.95) else {
-            throw Failure.failed("Couldn't save this image.")
+            throw Failure.failed(String(localized: "Couldn't save this image."))
         }
         let destination = directory
             .appendingPathComponent(id.uuidString)

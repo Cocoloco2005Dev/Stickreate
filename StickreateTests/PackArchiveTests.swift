@@ -4,26 +4,24 @@ import UIKit
 
 final class PackArchiveTests: XCTestCase {
 
-    private func preview(_ byte: UInt8) -> Data {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let side: CGFloat = 8
-        return UIGraphicsImageRenderer(
-            size: CGSize(width: side, height: side),
-            format: format
-        ).image { context in
-            context.cgContext.setFillColor(UIColor(white: CGFloat(byte) / 255, alpha: 1).cgColor)
-            context.cgContext.fill(CGRect(x: 0, y: 0, width: side, height: side))
-        }.pngData()!
+    private func preview(_ seed: UInt8) -> Data {
+        PackTestFixtures.previewPNG(seed)
     }
 
-    private func sticker(_ byte: UInt8) -> StickerItem {
+    private func sticker(_ seed: UInt8) -> StickerItem {
         StickerItem(
             kind: .static,
             emojis: ["😀", "🎉"],
-            stickerData: Data([byte, byte &+ 1, 0x52, 0x49, 0x46, 0x46]),
-            previewData: preview(byte)
+            stickerData: PackTestFixtures.staticWebP(seed),
+            previewData: preview(seed)
+        )
+    }
+
+    private func animatedSticker() -> StickerItem {
+        StickerItem(
+            kind: .animated,
+            stickerData: PackTestFixtures.animatedWebP,
+            previewData: preview(1)
         )
     }
 
@@ -67,34 +65,34 @@ final class PackArchiveTests: XCTestCase {
         let legacy = """
         {"format":"stickreate.pack","version":1,"name":"Legacy","publisher":"Old",
          "stickers":[{"kind":"static","emojis":["😀"],
-         "sticker":"\(Data([1, 2, 3]).base64EncodedString())",
+         "sticker":"\(PackTestFixtures.staticWebP(7).base64EncodedString())",
          "preview":"\(preview(9).base64EncodedString())"}]}
         """
         let pack = try PackArchive.importPack(from: Data(legacy.utf8))
         XCTAssertEqual(pack.name, "Legacy")
         XCTAssertEqual(pack.publisher, "Old")
         XCTAssertEqual(pack.stickers.count, 1)
-        XCTAssertEqual(pack.stickers[0].stickerData, Data([1, 2, 3]))
+        XCTAssertEqual(pack.stickers[0].stickerData, PackTestFixtures.staticWebP(7))
     }
 
     // MARK: - Round-trip: order, emojis, single-kind
 
     func testRoundTripPreservesStickerOrder() throws {
-        let bytes: [UInt8] = [10, 20, 30, 40]
-        let pack = StickerPack(name: "Order", stickers: bytes.map { sticker($0) })
+        let seeds: [UInt8] = [10, 20, 30, 40]
+        let pack = StickerPack(name: "Order", stickers: seeds.map { sticker($0) })
 
         let imported = try PackArchive.importPack(from: try PackArchive.exportData(pack))
 
         // Distinct payloads, so any reorder would show up in the byte sequence.
         XCTAssertEqual(imported.stickers.map(\.stickerData), pack.stickers.map(\.stickerData))
-        XCTAssertEqual(Set(imported.stickers.map(\.stickerData)).count, bytes.count)
+        XCTAssertEqual(Set(imported.stickers.map(\.stickerData)).count, seeds.count)
     }
 
     func testRoundTripPreservesEmojisPerSticker() throws {
         let pack = StickerPack(name: "Emoji", stickers: [
-            StickerItem(kind: .static, emojis: ["😀", "🎉"], stickerData: Data([1]), previewData: preview(1)),
-            StickerItem(kind: .static, emojis: ["🔥"], stickerData: Data([2]), previewData: preview(2)),
-            StickerItem(kind: .static, emojis: [], stickerData: Data([3]), previewData: preview(3))
+            StickerItem(kind: .static, emojis: ["😀", "🎉"], stickerData: PackTestFixtures.staticWebP(1), previewData: preview(1)),
+            StickerItem(kind: .static, emojis: ["🔥"], stickerData: PackTestFixtures.staticWebP(2), previewData: preview(2)),
+            StickerItem(kind: .static, emojis: [], stickerData: PackTestFixtures.staticWebP(3), previewData: preview(3))
         ])
 
         let imported = try PackArchive.importPack(from: try PackArchive.exportData(pack))
@@ -104,7 +102,7 @@ final class PackArchiveTests: XCTestCase {
 
     func testRoundTripCapsEmojisAtThree() throws {
         let pack = StickerPack(name: "EmojiCap", stickers: [
-            StickerItem(kind: .static, emojis: ["1", "2", "3", "4", "5"], stickerData: Data([1]), previewData: preview(1)),
+            StickerItem(kind: .static, emojis: ["1", "2", "3", "4", "5"], stickerData: PackTestFixtures.staticWebP(1), previewData: preview(1)),
             sticker(2),
             sticker(3)
         ])
@@ -125,15 +123,29 @@ final class PackArchiveTests: XCTestCase {
     }
 
     func testRoundTripAnimatedPackStaysAnimated() throws {
-        let pack = StickerPack(name: "A", stickers: (1...3).map { byte in
-            StickerItem(kind: .animated, stickerData: Data([UInt8(byte)]), previewData: preview(UInt8(byte)))
-        })
+        let pack = StickerPack(name: "A", stickers: [animatedSticker(), animatedSticker(), animatedSticker()])
 
         let imported = try PackArchive.importPack(from: try PackArchive.exportData(pack))
 
         XCTAssertEqual(imported.kind, .animated)
         XCTAssertTrue(imported.stickers.allSatisfy { $0.kind == .animated })
         XCTAssertFalse(imported.isMixed)
+    }
+
+    /// The manifest's `animated_sticker_pack` flag is not trusted: the kind comes
+    /// from each WebP's own bytes.
+    func testImportDerivesKindFromBytesNotManifestFlag() throws {
+        let lyingSticker = StickerItem(
+            kind: .static,
+            stickerData: PackTestFixtures.animatedWebP,
+            previewData: preview(1)
+        )
+        let pack = StickerPack(name: "Lying", stickers: [lyingSticker, lyingSticker, lyingSticker])
+        XCTAssertFalse(pack.isMixed)
+
+        let imported = try PackArchive.importPack(from: try PackArchive.exportData(pack))
+
+        XCTAssertEqual(imported.kind, .animated)
     }
 
     // MARK: - Rejection paths
@@ -163,11 +175,11 @@ final class PackArchiveTests: XCTestCase {
     }
 
     func testZipImportRejectsOverCapArchive() throws {
-        // 31 stickers: `exportData` doesn't validate, so the import-time cap check
-        // is what must reject it.
+        // 31 stickers: `exportData` doesn't validate count, so the import-time cap
+        // check is what must reject it.
         let pack = StickerPack(
             name: "TooMany",
-            stickers: (0...Limits.maxStickers).map { sticker(UInt8($0)) }
+            stickers: (0...Limits.maxStickers).map { _ in sticker(1) }
         )
         let data = try PackArchive.exportData(pack)
 
@@ -177,7 +189,7 @@ final class PackArchiveTests: XCTestCase {
     }
 
     func testZipImportRejectsOversizedEntry() throws {
-        // 1.5 MB: under the 20 MB total cap but over the 1 MB per-entry cap.
+        // 1.5 MB: over the per-entry cap.
         let big = Data(repeating: 0x41, count: 1_500_000)
         let pack = StickerPack(name: "Big", stickers: [
             StickerItem(kind: .static, stickerData: big, previewData: preview(1))
@@ -190,17 +202,78 @@ final class PackArchiveTests: XCTestCase {
     }
 
     func testZipImportRejectsArchiveOverTotalCap() throws {
-        // 22 × 1 MB entries: each is under the per-entry cap, but the declared
-        // total is over the 20 MB cap, so the bomb guard must reject before
-        // extracting anything.
+        // 22 × 1 MB entries: each is over the per-entry cap too, but the declared
+        // total is checked before extracting anything.
         let oneMB = Data(repeating: 0x42, count: 1_000_000)
-        let pack = StickerPack(name: "Bomb", stickers: (0..<22).map { index in
-            StickerItem(kind: .static, stickerData: oneMB, previewData: preview(UInt8(index)))
+        let pack = StickerPack(name: "Bomb", stickers: (0..<22).map { _ in
+            StickerItem(kind: .static, stickerData: oneMB, previewData: preview(1))
         })
         let data = try PackArchive.exportData(pack)
 
         XCTAssertThrowsError(try PackArchive.importPack(from: data)) { error in
             XCTAssertEqual(error as? PackArchive.Failure, .payloadTooLarge)
         }
+    }
+
+    func testLegacyImportRejectsNonWebPBytes() {
+        let json = legacyJSON(sticker: Data([0xFF, 0xD8, 0xFF, 0xE0]).base64EncodedString())
+        XCTAssertThrowsError(try PackArchive.importPack(from: Data(json.utf8))) { error in
+            XCTAssertEqual(error as? PackArchive.Failure, .unsupportedFormat)
+        }
+    }
+
+    func testLegacyImportRejectsWrongDimensions() {
+        let fake = PackTestFixtures.fakeWebP(width: 500, height: 512)
+        let json = legacyJSON(sticker: fake.base64EncodedString())
+        XCTAssertThrowsError(try PackArchive.importPack(from: Data(json.utf8))) { error in
+            XCTAssertEqual(error as? PackArchive.Failure, .wrongDimensions(500, 512))
+        }
+    }
+
+    func testLegacyImportRejectsMixedKindsFromBytes() {
+        let json = """
+        {"format":"stickreate.pack","version":1,"name":"Mixed","publisher":"T","stickers":[
+         {"kind":"static","emojis":[],"sticker":"\(PackTestFixtures.staticWebP(1).base64EncodedString())","preview":"\(preview(1).base64EncodedString())"},
+         {"kind":"static","emojis":[],"sticker":"\(PackTestFixtures.animatedWebP.base64EncodedString())","preview":"\(preview(2).base64EncodedString())"}]}
+        """
+        XCTAssertThrowsError(try PackArchive.importPack(from: Data(json.utf8))) { error in
+            XCTAssertEqual(error as? PackArchive.Failure, .mixedKinds)
+        }
+    }
+
+    // MARK: - Content sniffing
+
+    func testIsPackDataSniffsZipAndLegacyJSON() throws {
+        let pack = StickerPack(name: "Sniff", stickers: [sticker(1)])
+        XCTAssertTrue(PackArchive.isPackData(try PackArchive.exportData(pack)))
+
+        let legacy = Data(legacyJSON(sticker: PackTestFixtures.staticWebP(1).base64EncodedString()).utf8)
+        XCTAssertTrue(PackArchive.isPackData(legacy))
+
+        XCTAssertFalse(PackArchive.isPackData(preview(1)))
+        XCTAssertFalse(PackArchive.isPackData(Data("plain text".utf8)))
+    }
+
+    func testIsPackFileSniffsContentNotExtension() throws {
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PackArchiveSniff-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let pack = StickerPack(name: "Sniff", stickers: [sticker(1)])
+        let disguised = directory.appendingPathComponent("not-a-pack.txt")
+        try PackArchive.exportData(pack).write(to: disguised, options: .atomic)
+
+        XCTAssertTrue(PackArchive.isPackFile(at: disguised))
+        XCTAssertFalse(PackArchive.isPackFile(at: directory.appendingPathComponent("missing.bin")))
+    }
+
+    // MARK: - Helpers
+
+    private func legacyJSON(sticker: String) -> String {
+        """
+        {"format":"stickreate.pack","version":1,"name":"L","publisher":"T","stickers":[
+         {"kind":"static","emojis":[],"sticker":"\(sticker)","preview":"\(preview(1).base64EncodedString())"}]}
+        """
     }
 }

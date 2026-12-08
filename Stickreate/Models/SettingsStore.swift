@@ -2,6 +2,11 @@ import Observation
 import Foundation
 
 /// App-wide preferences, persisted to `UserDefaults` under `stickreate.` keys.
+///
+/// `@MainActor` because this is an `@Observable` singleton read from view bodies;
+/// the nonisolated `SettingsDefaults` mirror exists for default arguments in
+/// nonisolated factories.
+@MainActor
 @Observable
 final class SettingsStore {
     static let shared = SettingsStore()
@@ -54,13 +59,8 @@ final class SettingsStore {
     ///
     /// When `false`, a newly committed sticker must drop its
     /// `StickerItem.source` and delete the backing file so it is not
-    /// re-editable; when `true` behaviour is unchanged.
-    ///
-    /// ponytail: wire in StickerFactory — source files are written
-    /// unconditionally today (`StickerSourceStore.importPicked` / `importFile` /
-    /// `saveImage`) and every committed `StickerItem` keeps its `source`. This
-    /// flag only records the preference until `AddStickerSheet.commit()` honours
-    /// it (see P1-5 follow-up).
+    /// re-editable; when `true` behaviour is unchanged. `AddStickerSheet.commit`
+    /// is the single choke point that honours it.
     var shouldPersistOriginalSources: Bool { keepOriginalSources }
 
     /// Auto-fit a cut-out subject to fill the sticker canvas (crop to its alpha
@@ -177,8 +177,15 @@ final class SettingsStore {
     private static func computeStorageSummary() -> String {
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         let sources = documents.appendingPathComponent("Sources", isDirectory: true)
+        let stickers = documents.appendingPathComponent("Stickers", isDirectory: true)
+        let previews = documents.appendingPathComponent("Previews", isDirectory: true)
         let packs = documents.appendingPathComponent("packs.json", isDirectory: false)
-        let total = directorySize(sources) + (fileSize(packs) ?? 0)
+        let backup = documents.appendingPathComponent("packs.json.bak", isDirectory: false)
+        let total = directorySize(sources)
+            + directorySize(stickers)
+            + directorySize(previews)
+            + (fileSize(packs) ?? 0)
+            + (fileSize(backup) ?? 0)
         return format(total)
     }
 
@@ -219,5 +226,14 @@ final class SettingsStore {
         formatter.countStyle = .file
         formatter.allowedUnits = [.useKB, .useMB, .useGB]
         return formatter.string(fromByteCount: Int64(bytes))
+    }
+}
+
+/// Nonisolated read of a persisted preference, for default arguments in
+/// nonisolated factories (`StickerFactory`). Kept in sync with
+/// `SettingsStore.Keys.expandCutoutToFill`.
+enum SettingsDefaults {
+    static var expandCutoutToFill: Bool {
+        UserDefaults.standard.object(forKey: "stickreate.expandCutoutToFill") as? Bool ?? true
     }
 }

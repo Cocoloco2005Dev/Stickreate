@@ -10,10 +10,9 @@
 	<array/>
 	<key>NSPrivacyAccessedAPITypes</key>
 	<array>
-		<!-- SettingsStore.swift:32 (@ObservationIgnored private let defaults: UserDefaults) and
-		     SettingsStore.swift:85 (init(defaults: UserDefaults = .standard)) persist app-only
-		     preferences (defaultFPS, confirmIntelligentCut, keepOriginalSources, hasSeenOnboarding,
-		     exportMode) in the app's own standard defaults. -> CA92.1 -->
+		<!-- SettingsStore.swift stores app-only preferences (keepOriginalSources,
+		     hasSeenOnboarding, expandCutoutToFill, appLanguage) in the app's own
+		     standard UserDefaults. -> CA92.1 -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryUserDefaults</string>
@@ -22,9 +21,11 @@
 				<string>CA92.1</string>
 			</array>
 		</dict>
-		<!-- SettingsStore.swift:106, SettingsStore.swift:133, SettingsStore.swift:144 read file
-		     metadata via resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]) on files inside
-		     the app container (Documents/Sources, packs.json, temporaryDirectory). -> C617.1 -->
+		<!-- SettingsStore.swift (clearCache, storageSummary) and PackStore.swift
+		     (reconcileSources) read file metadata (size, modification date,
+		     isRegularFile) on files inside the app container (Documents/Sources,
+		     Documents/Stickers, Documents/Previews, packs.json, temporaryDirectory).
+		     -> C617.1 -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>
 			<string>NSPrivacyAccessedAPICategoryFileTimestamp</string>
@@ -33,7 +34,7 @@
 				<string>C617.1</string>
 			</array>
 		</dict>
-		<!-- MaskEditor.swift:529 CACurrentMediaTime() (refreshPreviewThrottled) reads
+		<!-- MaskEditor.swift CACurrentMediaTime() (refreshPreviewThrottled) reads
 		     system uptime/boot time to throttle preview refreshes to ~30 fps. -> 35F9.1 -->
 		<dict>
 			<key>NSPrivacyAccessedAPIType</key>

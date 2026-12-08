@@ -46,6 +46,13 @@ struct StickerPack: Identifiable, Hashable, Codable, Sendable {
         stickers.first?.previewData
     }
 
+    /// True when WhatsApp can import this pack as-is: one kind, 3…30 stickers.
+    var isReadyForWhatsApp: Bool {
+        !isMixed
+            && stickers.count >= Limits.minStickers
+            && stickers.count <= Limits.maxStickers
+    }
+
     enum ValidationError: LocalizedError, Equatable {
         case tooFew(Int)
         case tooMany(Int)
@@ -54,11 +61,11 @@ struct StickerPack: Identifiable, Hashable, Codable, Sendable {
         var errorDescription: String? {
             switch self {
             case .tooFew(let minimum):
-                "A pack needs at least \(minimum) stickers."
+                String(localized: "A pack needs at least \(minimum) stickers.")
             case .tooMany(let maximum):
-                "A pack can hold at most \(maximum) stickers."
+                String(localized: "A pack can hold at most \(maximum) stickers.")
             case .mixedKinds:
-                "A pack can't mix static and animated stickers."
+                String(localized: "A pack can't mix static and animated stickers.")
             }
         }
     }

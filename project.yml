@@ -71,6 +71,21 @@ targets:
               - public.movie
             CFBundleTypeRole: Viewer
             LSHandlerRank: Alternate
+          - CFBundleTypeName: Sticker Pack
+            LSItemContentTypes:
+              - com.cocol.stickreate.pack
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.cocol.stickreate.pack
+            UTTypeDescription: Stickreate Sticker Pack
+            UTTypeConformsTo:
+              - public.data
+            UTTypeTagSpecification:
+              public.filename-extension:
+                - stickreatepack
+                - wasticker
+              public.mime-type: application/x-stickreate-pack
         LSSupportsOpeningDocumentsInPlace: true
         LSApplicationQueriesSchemes:
           - whatsapp

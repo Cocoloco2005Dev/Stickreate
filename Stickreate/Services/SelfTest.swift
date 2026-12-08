@@ -109,7 +109,7 @@ enum SelfTest {
         }
     }
 
-    /// `.wasticker` export → re-import preserves sticker bytes, count and order.
+    /// `.stickreatepack` export → re-import preserves sticker bytes, count and order.
     private static func archiveCheck(_ build: Result<StickerPack, Error>) -> SelfTestReport.Check {
         measure("archive round-trip") {
             let pack = try build.get()
@@ -129,42 +129,24 @@ enum SelfTest {
 
     /// Builds the WhatsApp payload and validates its JSON — WITHOUT opening
     /// WhatsApp or touching the pasteboard.
-    ///
-    /// `WhatsAppExporter.export` has no non-opening entry point and is out of
-    /// scope to edit, so this rebuilds the exact payload shape (same pasteboard
-    /// payload keys, same base64 WebP/tray encoding) and asserts it is valid.
-    /// ponytail: duplicate of WhatsAppExporter; extract a pure non-opening
-    /// `payload(...) -> Data?` there in a later phase and call it from here.
     private static func whatsAppPayloadCheck(_ build: Result<StickerPack, Error>) -> SelfTestReport.Check {
         measure("whatsapp payload (no open)") {
             let pack = try build.get()
-            guard let first = pack.stickers.first,
-                  let preview = UIImage(data: first.previewData),
-                  let tray = StickerEncoder.trayIcon(from: preview) else {
-                throw Failure(message: "couldn't build the tray icon")
+            let data = try WhatsAppExporter.payload(
+                stickers: pack.stickers,
+                kind: pack.kind ?? .static,
+                name: pack.name,
+                publisher: pack.publisher,
+                identifier: pack.id.uuidString
+            )
+            guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+                  let stickers = object["stickers"] as? [[String: Any]],
+                  stickers.count == pack.stickers.count,
+                  let tray = object["tray_image"] as? String,
+                  !tray.isEmpty else {
+                throw Failure(message: "payload shape is wrong")
             }
-            let stickerJSON: [[String: Any]] = pack.stickers.map { sticker in
-                [
-                    "image_data": sticker.stickerData.base64EncodedString(),
-                    "emojis": Array(sticker.emojis.prefix(Limits.maxEmojisPerSticker)),
-                    "accessibility_text": String(pack.name.prefix(125))
-                ]
-            }
-            let payload: [String: Any] = [
-                "identifier": sanitized(pack.id.uuidString),
-                "name": String(pack.name.prefix(128)),
-                "publisher": String(pack.publisher.prefix(128)),
-                "tray_image": tray.base64EncodedString(),
-                "stickers": stickerJSON
-            ]
-            guard JSONSerialization.isValidJSONObject(payload),
-                  let data = try? JSONSerialization.data(withJSONObject: payload) else {
-                throw Failure(message: "payload isn't valid JSON")
-            }
-            guard tray.count <= Limits.maxTrayBytes else {
-                throw Failure(message: "tray \(kb(tray.count)) KB exceeds \(kb(Limits.maxTrayBytes)) KB")
-            }
-            return "\(pack.stickers.count) stickers, payload \(kb(data.count)) KB, tray \(kb(tray.count)) KB"
+            return "\(pack.stickers.count) stickers, payload \(kb(data.count)) KB"
         }
     }
 
@@ -325,12 +307,6 @@ enum SelfTest {
                   intent: .defaultIntent
               ) else { return nil }
         return UIImage(cgImage: cgImage)
-    }
-
-    /// WhatsApp identifier charset: a-z A-Z 0-9 _ - . space, ≤ 128.
-    private static func sanitized(_ value: String) -> String {
-        let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- .")
-        return String(value.filter { allowed.contains($0) }.prefix(128))
     }
 
     private static func kb(_ bytes: Int) -> String {

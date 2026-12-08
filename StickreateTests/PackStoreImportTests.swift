@@ -2,6 +2,7 @@ import XCTest
 import UIKit
 @testable import Stickreate
 
+@MainActor
 final class PackStoreImportTests: XCTestCase {
 
     private let fm = FileManager.default
@@ -13,19 +14,8 @@ final class PackStoreImportTests: XCTestCase {
         return url
     }
 
-    /// A real PNG so `PackArchive.exportData` can build a tray icon.
     private func preview(_ byte: UInt8) -> Data {
-        let format = UIGraphicsImageRendererFormat()
-        format.scale = 1
-        format.opaque = true
-        let side: CGFloat = 8
-        return UIGraphicsImageRenderer(
-            size: CGSize(width: side, height: side),
-            format: format
-        ).image { context in
-            context.cgContext.setFillColor(UIColor(white: CGFloat(byte) / 255, alpha: 1).cgColor)
-            context.cgContext.fill(CGRect(x: 0, y: 0, width: side, height: side))
-        }.pngData()!
+        PackTestFixtures.previewPNG(byte)
     }
 
     private func sticker(kind: StickerKind = .static, source: StickerSource? = nil) -> StickerItem {
@@ -64,13 +54,30 @@ final class PackStoreImportTests: XCTestCase {
         XCTAssertEqual(store.packs.map(\.name), ["Small"])
     }
 
+    /// A rejected import must not leave the already-copied source file behind.
+    func testRejectedImportDeletesUnreferencedSources() throws {
+        let store = PackStore(directory: try makeTempDirectory())
+        let source = StickerSource.image(fileName: "reject-\(UUID().uuidString).jpg")
+        let sourceURL = StickerSourceStore.url(for: source)
+        try fm.createDirectory(at: sourceURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data([0x01]).write(to: sourceURL, options: .atomic)
+        defer { try? fm.removeItem(at: sourceURL) }
+
+        let pack = StickerPack(name: "Mixed", stickers: [
+            sticker(kind: .static, source: source),
+            sticker(kind: .animated)
+        ])
+        XCTAssertFalse(store.importPack(pack))
+        XCTAssertFalse(fm.fileExists(atPath: sourceURL.path))
+    }
+
     // MARK: - PackArchive.importPack validation
 
     func testArchiveImportRejectsMixedKinds() throws {
         let json = """
         {"format":"stickreate.pack","version":1,"name":"Mixed","publisher":"T","stickers":[
-         {"kind":"static","emojis":[],"sticker":"\(Data([1]).base64EncodedString())","preview":"\(preview(1).base64EncodedString())"},
-         {"kind":"animated","emojis":[],"sticker":"\(Data([2]).base64EncodedString())","preview":"\(preview(2).base64EncodedString())"}]}
+         {"kind":"static","emojis":[],"sticker":"\(PackTestFixtures.staticWebP(1).base64EncodedString())","preview":"\(preview(1).base64EncodedString())"},
+         {"kind":"static","emojis":[],"sticker":"\(PackTestFixtures.animatedWebP.base64EncodedString())","preview":"\(preview(2).base64EncodedString())"}]}
         """
         XCTAssertThrowsError(try PackArchive.importPack(from: Data(json.utf8))) { error in
             XCTAssertEqual(error as? PackArchive.Failure, .mixedKinds)
@@ -92,8 +99,8 @@ final class PackStoreImportTests: XCTestCase {
     }
 
     func testArchiveImportRejectsOversizedZIPEntry() throws {
-        // One 1.5 MB sticker is under the 20 MB total cap but over the 1 MB
-        // per-entry cap, so reading it must fail with `.payloadTooLarge`.
+        // One 1.5 MB sticker is under the total cap but over the per-entry cap,
+        // so reading it must fail with `.payloadTooLarge`.
         let big = Data(repeating: 0x41, count: 1_500_000)
         let pack = StickerPack(name: "Big Entry", stickers: [
             StickerItem(kind: .static, stickerData: big, previewData: preview(1))
@@ -124,7 +131,8 @@ final class PackStoreImportTests: XCTestCase {
         try fm.createDirectory(at: nestedDir, withIntermediateDirectories: true)
 
         // Seed a valid packs.json referencing only `keptName`, then init the
-        // store so the launch sweep runs against the temp directory.
+        // store. Loading is the only place that decides what is orphaned;
+        // cleanup itself is now an explicit action.
         let pack = StickerPack(name: "Keeps", stickers: [
             sticker(source: .image(fileName: keptName))
         ])
@@ -133,6 +141,9 @@ final class PackStoreImportTests: XCTestCase {
         let store = PackStore(directory: directory)
         XCTAssertEqual(store.packs.count, 1)
         XCTAssertNil(store.persistenceError)
+        XCTAssertTrue(store.canRepairOrphans)
+
+        store.reconcileSources()
 
         XCTAssertTrue(fm.fileExists(atPath: keptURL.path))
         XCTAssertFalse(fm.fileExists(atPath: orphanURL.path))
