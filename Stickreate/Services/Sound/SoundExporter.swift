@@ -186,8 +186,11 @@ enum SoundExporter {
         defer { try? FileManager.default.removeItem(at: directory) }
 
         let base = sanitizedBaseName(baseName)
-        let zipURL = FileManager.default.temporaryDirectory
-            .appendingPathComponent("\(base)-bundle-\(UUID().uuidString)")
+        let bundleDirectory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("sticker-sound-bundle-\(UUID().uuidString)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: bundleDirectory, withIntermediateDirectories: true)
+        let zipURL = bundleDirectory
+            .appendingPathComponent(base)
             .appendingPathExtension("zip")
         try? FileManager.default.removeItem(at: zipURL)
 

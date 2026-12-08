@@ -19,7 +19,7 @@ enum SoundSampleBuffer {
             extensions: nil,
             formatDescriptionOut: &formatDescription
         )
-        guard formatStatus == noErr, let formatDescription else { return nil }
+        guard formatStatus == 0, let formatDescription else { return nil }
 
         var timing = CMSampleTimingInfo(
             duration: CMTime(value: 1, timescale: CMTimeScale(asbd.mSampleRate.rounded())),
@@ -42,7 +42,7 @@ enum SoundSampleBuffer {
             sampleSizeArray: &sampleSize,
             sampleBufferOut: &sampleBuffer
         )
-        guard createStatus == noErr, let sampleBuffer else { return nil }
+        guard createStatus == 0, let sampleBuffer else { return nil }
 
         let audioBufferList = buffer.mutableAudioBufferList
         let setStatus = CMSampleBufferSetDataBufferFromAudioBufferList(
@@ -52,7 +52,7 @@ enum SoundSampleBuffer {
             flags: 0,
             bufferList: audioBufferList.unsafeMutablePointer
         )
-        guard setStatus == noErr else { return nil }
+        guard setStatus == 0 else { return nil }
         return sampleBuffer
     }
 }

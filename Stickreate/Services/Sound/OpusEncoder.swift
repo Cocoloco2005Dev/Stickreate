@@ -19,7 +19,7 @@ enum OpusEncoder {
     /// Returns a complete `.opus` (Ogg) file, or `nil` when Opus is unavailable.
     nonisolated static func oggOpus(
         samples: [Float],
-        sampleRate: Double = sampleRate
+        sampleRate: Double = OpusEncoder.sampleRate
     ) -> Data? {
         guard !samples.isEmpty, sampleRate > 0 else { return nil }
         guard let pcmFormat = AVAudioFormat(

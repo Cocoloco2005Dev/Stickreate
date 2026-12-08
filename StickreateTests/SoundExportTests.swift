@@ -57,7 +57,7 @@ final class SoundExportTests: XCTestCase {
         let encoding = metadata["audio_encoding"] as? [String: Any]
         XCTAssertEqual(encoding?["container"] as? String, "ogg")
         XCTAssertEqual(encoding?["codec"] as? String, "opus")
-        
+
         let bundle = metadata["bundle"] as? [String: Any]
         XCTAssertEqual((bundle?["files"] as? [String]), ["sticker.webp", "sticker.opus"])
     }

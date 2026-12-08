@@ -904,6 +904,7 @@ struct SoundEditorView: View {
         lower = range.start
         upper = range.end
         await loadWaveform(url: url)
+        Task { await analyzeSuggestion(url: url) }
     }
 
     @MainActor
@@ -1005,6 +1006,7 @@ struct SoundEditorView: View {
 
     private func applySuggestedTrim() {
         guard let suggestion else { return }
+        matchVideoTrim = false
         let span = min(maxLength, availableDuration)
         guard span > 0 else { return }
         let start = min(suggestion.startSeconds, max(0, availableDuration - span))
@@ -1019,6 +1021,7 @@ struct SoundEditorView: View {
 
     private func skipLeadingSilence() {
         guard let suggestion, suggestion.leadingSilenceMs > 0 else { return }
+        matchVideoTrim = false
         let span = min(max(upper - lower, SoundTrimMath.minSpan), maxLength)
         guard span > 0 else { return }
         let start = min(suggestion.leadingSilence, max(0, availableDuration - span))
@@ -1031,8 +1034,8 @@ struct SoundEditorView: View {
         upper = range.end
     }
 
-    private func applyAudioMode(_ mode: SoundAudioMode) {
-        switch mode {
+    private func applyAudioMode(_ newMode: SoundAudioMode) {
+        switch newMode {
         case .original:
             if matchVideoTrim, let videoRange = source.videoRange {
                 applyVideoRange(videoRange)
@@ -1177,7 +1180,7 @@ struct SoundEditorView: View {
             player.pause()
             return
         }
-        let range = SoundRange(start: lower, end: upper)
+        let range = previewRange
         guard range.duration >= SoundTrimMath.minSpan else { return }
         player.play(range: range)
     }
@@ -1185,9 +1188,21 @@ struct SoundEditorView: View {
     private func restartPlayback() {
         guard isPreviewAvailable else { return }
         player.pause()
-        player.seek(to: lower)
-        player.play(range: SoundRange(start: lower, end: upper))
+        player.seek(to: previewRange.start)
+        player.play(range: previewRange)
         loopToken += 1
+    }
+
+    /// Preview uses the same trim plan as the exporters, so the source
+    /// boundaries cannot drift. The silence offset is an export timeline
+    /// feature and is not previewed.
+    private var previewRange: SoundRange {
+        SoundTrimPlan.make(
+            sourceDuration: availableDuration,
+            trim: SoundRange(start: lower, end: upper),
+            targetDuration: max(upper - lower, SoundTrimMath.minSpan),
+            maxDuration: maxLength
+        ).sourceRange
     }
 
     private func handleScrub(_ time: TimeInterval) {

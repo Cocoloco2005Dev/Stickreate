@@ -41,10 +41,23 @@ final class SoundMP4Media {
             provider = nil
             isAnimated = false
             schedule = .still
-            still = image.cgImage
+            still = image.cgImage ?? Self.cgImage(from: image)
             pixelWidth = Self.pixelWidth(of: image)
             pixelHeight = Self.pixelHeight(of: image)
         }
+    }
+
+    private static func cgImage(from image: UIImage) -> CGImage? {
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        let size = CGSize(
+            width: max(1, image.size.width),
+            height: max(1, image.size.height)
+        )
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: size))
+        }.cgImage
     }
 
     private static func pixelWidth(of image: UIImage) -> Int {
@@ -83,7 +96,7 @@ final class SoundMP4Media {
               ) else { return }
 
         context.setFillColor(matte.cgColor)
-        context.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        context.fill(CGRect(x: 0, y: 0, width: CGFloat(width), height: CGFloat(height)))
 
         let image: CGImage?
         if let provider {
@@ -96,7 +109,7 @@ final class SoundMP4Media {
         guard let image else { return }
 
         let rect = SoundMP4Dimensions.aspectFitRect(
-            source: CGSize(width: image.width, height: image.height),
+            source: CGSize(width: CGFloat(image.width), height: CGFloat(image.height)),
             side: width
         )
         context.saveGState()

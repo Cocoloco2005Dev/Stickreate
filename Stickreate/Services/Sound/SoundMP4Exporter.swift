@@ -44,7 +44,7 @@ struct SoundMatte: Equatable, Sendable {
     }
 
     var cgColor: CGColor {
-        CGColor(red: red, green: green, blue: blue, alpha: 1)
+        CGColor(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: 1)
     }
 }
 
@@ -313,7 +313,6 @@ enum SoundMP4Exporter {
             }
             offset += count
         }
-        input.markAsFinished()
     }
 
     // MARK: - Finish
