@@ -230,7 +230,7 @@ enum WhatsAppExporter {
     }
 
     /// Identifier charset WhatsApp accepts: a-z A-Z 0-9 _ - . and space, ≤ 128.
-    private static func sanitized(_ value: String, max: Int) -> String {
+    nonisolated private static func sanitized(_ value: String, max: Int) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_- .")
         return String(value.filter { allowed.contains($0) }.prefix(max))
     }
