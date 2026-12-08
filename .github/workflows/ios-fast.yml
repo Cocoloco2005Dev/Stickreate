@@ -109,6 +109,8 @@ jobs:
       - name: Build for testing
         run: |
           set -euo pipefail
+          # Boot in the background so simulator startup overlaps the compile.
+          ( xcrun simctl boot "$SIM_UDID" >/dev/null 2>&1 || true ) &
           xcodebuild build-for-testing \
             -project "$XCODE_PROJECT" \
             -scheme "$XCODE_SCHEME" \
@@ -117,10 +119,9 @@ jobs:
             -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
             CODE_SIGNING_ALLOWED=NO
 
-      - name: Boot simulator
+      - name: Wait for simulator
         run: |
           set -euo pipefail
-          xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
           xcrun simctl bootstatus "$SIM_UDID" -b
 
       - name: Unit tests + UI screenshots (light)
@@ -179,10 +180,12 @@ jobs:
               echo "::warning::xcresulttool could not export attachments from $name"
             fi
           done
-          # Attachments land as <uuid>.png; rename to the human name the test gave them.
+          # Attachments land as <uuid>.png; rename them to the name the test gave,
+          # minus the "_<index>_<uuid>" suffix xcresulttool appends.
           python3 - "$SHOTS" <<'PY'
-          import json, os, shutil, sys
+          import json, os, re, shutil, sys
           root = sys.argv[1]
+          suffix = re.compile(r"_\d+_[0-9A-Fa-f-]{36}$")
           for group in sorted(os.listdir(root)):
               folder = os.path.join(root, group)
               manifest = os.path.join(folder, "manifest.json")
@@ -194,17 +197,16 @@ jobs:
                   print(f"manifest unreadable in {group}: {exc}")
                   continue
               for entry in data:
-                  test_id = entry.get("testIdentifier", "test")
-                  test_id = test_id.replace("/", "-").replace("()", "").replace(" ", "_")
                   for att in entry.get("attachments", []):
                       src = os.path.join(folder, att.get("exportedFileName", ""))
                       if not os.path.isfile(src):
                           continue
                       label = att.get("suggestedHumanReadableName") or os.path.splitext(att["exportedFileName"])[0]
+                      label = suffix.sub("", os.path.splitext(label)[0])
                       label = label.replace("/", "-").replace(" ", "_")
                       dst = os.path.join(folder, f"{label}{os.path.splitext(src)[1]}")
                       if src != dst:
-                          shutil.copyfile(src, dst)
+                          shutil.move(src, dst)
           PY
           find "$SHOTS" -maxdepth 1 -mindepth 1 -type d | sort
           find "$SHOTS" -name '*.png' | sort | sed 's|^|  |'
