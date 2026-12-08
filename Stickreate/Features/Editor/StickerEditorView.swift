@@ -3,154 +3,190 @@ import UIKit
 
 /// "Adjust" editor for a single still image.
 ///
-/// Checkerboard canvas with pinch-to-zoom / drag-to-pan above a control layer:
-/// a contextual row, a 2×N tool grid, and the Cancel · undo/redo · Apply bar.
-/// Everything is non-destructive through `MaskEditor`. Background removal is
-/// `Intelligent Cut`: it opens the VisionKit subject-lift step
-/// (`SubjectLiftView`), where press-and-hold behaves exactly like Photos and
-/// the lifted cut-out is dragged into a target to use it. The cut-out becomes
-/// the working image directly (transparent background, mask keeps everything),
-/// so the manual tools refine the real subject instead of a mapped mask.
-/// Nothing is removed until the user asks for it.
+/// The photo sits on a checkerboard canvas (zoom and pan) above one hint line,
+/// a context row and a single glass tool strip. Everything is non-destructive
+/// through `SubjectMaskModel` (owned by `AdjustSession`): Select toggles the
+/// detected subjects, Rectangle, Lasso, Brush and Erase edit the mask, and
+/// Undo and Redo are the model's own. Nothing is removed until the user asks:
+/// the editor opens on the whole photo, and subject analysis only runs when
+/// Select is used (or when the caller says Intelligent Cut was chosen).
 @MainActor
 struct StickerEditorView: View {
     let source: StickerSource
+    /// What the Background step decided. `.aiCut` starts subject analysis at
+    /// once; `.original` keeps the whole photo until Select is used.
+    let initialBackground: StickerBackgroundChoice
+    /// Analysis already finished by the Background step, so it is not repeated.
+    let preAnalyzed: SubjectMaskModel?
+    /// Receives a short description of the edit when Apply succeeds.
+    let report: AdjustReport?
     let onDone: (StickerItem) -> Void
 
+    init(
+        source: StickerSource,
+        initialBackground: StickerBackgroundChoice = .original,
+        preAnalyzed: SubjectMaskModel? = nil,
+        report: AdjustReport? = nil,
+        onDone: @escaping (StickerItem) -> Void
+    ) {
+        self.source = source
+        self.initialBackground = initialBackground
+        self.preAnalyzed = preAnalyzed
+        self.report = report
+        self.onDone = onDone
+    }
+
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.dynamicTypeSize) private var typeSize
 
-    @State private var editor: MaskEditor?
-    @State private var isLoading = true
-    @State private var didLoad = false
-    @State private var loadErrorMessage: String?
+    @State private var session = AdjustSession()
+    @State private var didStart = false
 
-    @State private var activeTool: Tool = .original
-    @State private var hasCommittedChange = false
-
-    /// Keep / Remove intent for Rectangle and Lasso (and the paint concept for
-    /// Brush/Erase). A mode, never a commit action.
-    @State private var selectionMode: SelectionMode = .remove
+    @State private var tool: AdjustTool = .select
+    @State private var mode: KeepRemove = .remove
+    @State private var brushRadius: Double = 0.06
 
     // Canvas transform
     @State private var zoom: CGFloat = 1
     @State private var zoomStart: CGFloat = 1
     @State private var pan: CGSize = .zero
     @State private var panStart: CGSize = .zero
-    @State private var panning = false
     @State private var magnifying = false
-    @State private var showZoomHint = true
-    @State private var didSetInitialZoom = false
-    @State private var canvasSize: CGSize = .zero
+    @State private var dragActive = false
 
-    // Brush
-    @State private var lastPoint: CGPoint?
-
-    // Region tools (normalized image coordinates, top-left origin)
-    @State private var selectionStart: CGPoint?
-    @State private var selectionRect: CGRect?
+    // Active drag state
+    @State private var lastBrushPoint: CGPoint?
+    @State private var rectStart: CGPoint?
+    @State private var rectCurrent: CGRect?
     @State private var lassoPoints: [CGPoint] = []
 
     // Crop
-    @State private var cropRect = StickerEditorView.fullCrop
-    @State private var cropInitialRect = StickerEditorView.fullCrop
+    @State private var cropInitial = AdjustSession.fullCrop
     @State private var cropDragging = false
-    @State private var cropActiveHandle: CropHandle?
+    @State private var cropHandleInUse: CropHandle?
 
-    // Intelligent Cut / VisionKit subject lift
-    /// Presents the full-screen press-and-hold subject-lift step.
-    @State private var showSubjectLift = false
-    /// Confirms before Original discards the lifted cut-out / later edits.
-    @State private var showOriginalResetConfirm = false
-    @State private var instanceFeedback: String?
-    @State private var feedbackTask: Task<Void, Never>?
-
-    // Apply / encode
+    // Dialogs and saving
+    @State private var showDiscard = false
+    @State private var showFullConfirm = false
     @State private var isSaving = false
-    @State private var applyStage: StickerCreationStage?
-    @State private var creationTask: Task<Void, Never>?
-
-    @State private var alertMessage: String?
+    @State private var saveStage: String?
+    @State private var errorMessage: String?
     @State private var successPulse = 0
+    @State private var selectionPulse = 0
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    private let maxZoom: CGFloat = 5
-    private static let fullCrop = CGRect(x: 0, y: 0, width: 1, height: 1)
-
-    private var hasCrop: Bool {
-        cropRect.minX > 0.001 || cropRect.minY > 0.001
-            || cropRect.width < 0.999 || cropRect.height < 0.999
-    }
-
-    /// Apply is available once the user has changed the mask or framed a crop.
-    private var hasEdits: Bool { hasCommittedChange || hasCrop }
+    private let maxZoom: CGFloat = 6
 
     // MARK: - Body
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let editor {
-                    canvas(editor)
-                } else if isLoading {
-                    LoadingState(title: "Preparing photo…")
-                } else {
-                    EmptyState(
-                        symbol: "exclamationmark.triangle",
-                        title: "Couldn't Open This Photo",
-                        message: loadErrorMessage ?? "Try choosing a different photo."
-                    ) {
-                        Button("Try Again") { retry() }
-                            .buttonStyle(.glassProminent)
-                        Button("Cancel", role: .cancel) { dismiss() }
-                            .buttonStyle(.glass)
-                    }
-                }
-            }
-            .navigationTitle("Adjust")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                CancelActionItem { cancel() }
-                PrimaryActionItem(title: "Apply", isDisabled: !hasEdits || isSaving) {
-                    apply()
-                }
-            }
-            .safeAreaInset(edge: .bottom) {
-                if editor != nil {
-                    controlLayer
-                }
-            }
-            .alert("Something went wrong", isPresented: alertBinding) {
-                Button("OK", role: .cancel) { alertMessage = nil }
-            } message: {
-                Text(alertMessage ?? "")
-            }
-            .haptic(.success, trigger: successPulse)
-            .announceOnChange(of: applyStage.announcementPhase) { $0 }
+            content
+                .navigationTitle("Adjust")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { toolbarContent }
         }
-        .creationProgressOverlay(isSaving, stage: applyStage, onCancel: cancelApply)
-        .task { await load() }
-        .fullScreenCover(isPresented: $showSubjectLift) { subjectLiftCover }
-        .confirmationDialog(
-            "Show the original photo?",
-            isPresented: $showOriginalResetConfirm,
-            titleVisibility: .visible
-        ) {
-            Button("Restore Original", role: .destructive) { restoreOriginalPhoto() }
+        .task { await start() }
+        .confirmationDialog("Discard changes?", isPresented: $showDiscard, titleVisibility: .visible) {
+            Button("Discard Changes", role: .destructive) { dismiss() }
+            Button("Keep Editing", role: .cancel) { }
+        }
+        .confirmationDialog("Reset all mask edits?", isPresented: $showFullConfirm, titleVisibility: .visible) {
+            Button("Reset", role: .destructive) { restoreWholeImage() }
             Button("Cancel", role: .cancel) { }
         } message: {
-            Text("This discards the Intelligent Cut and any edits made since.")
+            Text("The whole photo comes back. You can undo this.")
+        }
+        .alert("Couldn't Apply", isPresented: errorBinding) {
+            Button("OK", role: .cancel) { errorMessage = nil }
+        } message: {
+            Text(errorMessage ?? "")
+        }
+        .haptic(.success, trigger: successPulse)
+        .haptic(.selection, trigger: selectionPulse)
+        .haptic(.selection, trigger: mode)
+        .interactiveDismissDisabled(session.hasEdits || isSaving)
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if session.hasModel {
+            VStack(spacing: 0) {
+                canvasArea
+                controlLayer
+            }
+        } else if session.loadFailed {
+            EmptyState(
+                symbol: "exclamationmark.triangle",
+                title: String(localized: "Couldn't Open This Photo"),
+                message: String(localized: "Try choosing a different photo.")
+            ) {
+                Button("Try Again") { retryLoad() }
+                    .buttonStyle(.glassProminent)
+                Button("Cancel", role: .cancel) { dismiss() }
+            }
+        } else {
+            LoadingState(title: String(localized: "Preparing photo…"))
+        }
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        ToolbarItem(placement: .cancellationAction) {
+            Button("Cancel") { cancel() }
+                .disabled(isSaving)
+                .accessibilityIdentifier("adjust.cancel")
+        }
+
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                session.undo()
+                selectionPulse += 1
+            } label: {
+                Label("Undo", systemImage: "arrow.uturn.backward")
+            }
+            .disabled(!session.canUndo || isSaving)
+            .accessibilityIdentifier("adjust.undo")
+
+            Button {
+                session.redo()
+                selectionPulse += 1
+            } label: {
+                Label("Redo", systemImage: "arrow.uturn.forward")
+            }
+            .disabled(!session.canRedo || isSaving)
+            .accessibilityIdentifier("adjust.redo")
+        }
+
+        ToolbarSpacer(.fixed, placement: .primaryAction)
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button {
+                apply()
+            } label: {
+                if isSaving {
+                    ProgressView()
+                } else {
+                    Text("Apply")
+                }
+            }
+            .buttonStyle(.glassProminent)
+            .disabled(!session.hasModel || isSaving)
+            .accessibilityIdentifier("adjust.apply")
         }
     }
 
     // MARK: - Canvas
 
-    private func canvas(_ editor: MaskEditor) -> some View {
+    private var canvasArea: some View {
         GeometryReader { proxy in
             let size = proxy.size
             let frame = StickerGeometry.imageFrame(
                 canvas: size,
-                imageSize: editor.base.size,
+                imageSize: session.gridSize,
                 zoom: zoom,
                 pan: pan
             )
@@ -158,155 +194,181 @@ struct StickerEditorView: View {
             ZStack {
                 CheckerboardView()
 
-                Image(uiImage: editor.preview)
-                    .resizable()
-                    .interpolation(.high)
-                    .frame(width: max(frame.width, 1), height: max(frame.height, 1))
-                    .shadow(
-                        color: .black.opacity(editor.isLifted ? 0.35 : 0),
-                        radius: editor.isLifted ? 14 : 0,
-                        y: editor.isLifted ? 8 : 0
-                    )
-                    .animation(reduceMotion ? nil : DS.Motion.quick, value: editor.isLifted)
-                    .position(x: frame.midX, y: frame.midY)
-
-                canvasOverlay(frame: frame)
-
-                if let instanceFeedback {
-                    infoPill(instanceFeedback)
+                if let image = session.displayImage {
+                    Image(uiImage: image)
+                        .resizable()
+                        .interpolation(.high)
+                        .frame(width: max(frame.width, 1), height: max(frame.height, 1))
+                        .position(x: frame.midX, y: frame.midY)
+                        .accessibilityHidden(true)
                 }
 
-                if showZoomHint && !isSaving {
-                    zoomHint
-                }
+                canvasOverlays(frame: frame)
             }
             .frame(width: size.width, height: size.height)
             .clipped()
             .contentShape(Rectangle())
-            .gesture(dragGesture(editor: editor, frame: frame, canvas: size))
-            .simultaneousGesture(magnifyGesture(canvas: size, imageSize: editor.base.size))
-            .onAppear {
-                canvasSize = size
-                applyInitialZoom(canvas: size, imageSize: editor.base.size)
-            }
-            .onChange(of: size) { _, newSize in
-                canvasSize = newSize
-                applyInitialZoom(canvas: newSize, imageSize: editor.base.size)
-            }
+            .gesture(canvasGesture(frame: frame, canvas: size))
+            .simultaneousGesture(magnifyGesture(canvas: size))
+            .allowsHitTesting(!isSaving)
+            .overlay(alignment: .top) { zoomChip(canvas: size) }
+            .overlay(alignment: .topTrailing) { statusChip }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(Text("Image canvas"))
+            .accessibilityValue(Text("Zoom \(Int((zoom * 100).rounded())) percent"))
+            .accessibilityIdentifier("adjust.canvas")
+            .accessibilityAction(named: Text("Zoom In")) { setZoom(zoom + 0.5, canvas: size) }
+            .accessibilityAction(named: Text("Zoom Out")) { setZoom(zoom - 0.5, canvas: size) }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
-
-    private var zoomHint: some View {
-        VStack {
-            Spacer()
-            Text("Pinch to zoom in and out")
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Color.black.opacity(0.65)))
-                .padding(.bottom, 18)
-        }
-        .allowsHitTesting(false)
-        .transition(.opacity)
-    }
-
-    private func infoPill(_ text: String) -> some View {
-        VStack {
-            Text(text)
-                .font(.footnote.weight(.medium))
-                .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .background(Capsule().fill(Color.black.opacity(0.7)))
-                .padding(.top, 14)
-            Spacer()
-        }
-        .allowsHitTesting(false)
-        .transition(.opacity)
-    }
-
-    // MARK: - Canvas overlays
 
     @ViewBuilder
-    private func canvasOverlay(frame: CGRect) -> some View {
-        if activeTool == .crop || hasCrop {
+    private func zoomChip(canvas: CGSize) -> some View {
+        if zoom > 1.01 {
+            Button {
+                setZoom(1, canvas: canvas)
+            } label: {
+                Text("\(Int((zoom * 100).rounded()))%")
+                    .font(.footnote.weight(.semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, DS.Space.md)
+                    .frame(minHeight: DS.minTapTarget)
+                    .background(DS.ColorRole.mediaScrim, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.top, DS.Space.xs)
+            .accessibilityLabel(Text("Zoom \(Int((zoom * 100).rounded())) percent"))
+            .accessibilityHint(Text("Resets the zoom"))
+            .accessibilityIdentifier("adjust.zoomChip")
+        }
+    }
+
+    /// Non-blocking analysis status. Manual tools stay usable behind it.
+    @ViewBuilder
+    private var statusChip: some View {
+        if session.analysis == .finding {
+            chip {
+                ProgressView()
+                    .controlSize(.small)
+                    .tint(.white)
+                Text("Finding subjects…")
+            }
+        } else if case .failed = session.analysis {
+            chip {
+                Image(systemName: "exclamationmark.triangle.fill")
+                Text("Couldn't find subjects")
+                Button {
+                    session.analyze()
+                } label: {
+                    Text("Try Again")
+                        .underline()
+                        .frame(minHeight: DS.minTapTarget)
+                }
+                .buttonStyle(.plain)
+            }
+        } else if session.pendingFound != nil {
+            chip {
+                Image(systemName: "person.crop.rectangle")
+                Text("Subjects found")
+                Button {
+                    session.useFoundSubjects()
+                    selectionPulse += 1
+                } label: {
+                    Text("Use Subjects")
+                        .underline()
+                        .frame(minHeight: DS.minTapTarget)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func chip<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        HStack(spacing: DS.Space.sm) {
+            content()
+        }
+        .font(.footnote.weight(.medium))
+        .foregroundStyle(.white)
+        .padding(.horizontal, DS.Space.md)
+        .frame(minHeight: DS.minTapTarget)
+        .background(DS.ColorRole.mediaScrim, in: Capsule())
+        .padding(DS.Space.sm)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("adjust.status")
+    }
+
+    // MARK: - Overlays
+
+    @ViewBuilder
+    private func canvasOverlays(frame: CGRect) -> some View {
+        if tool == .select {
+            ForEach(session.overlays) { overlay in
+                let kept = session.isKept(overlay.id)
+                Image(uiImage: overlay.outline)
+                    .renderingMode(.template)
+                    .resizable()
+                    .foregroundStyle(kept ? DS.ColorRole.accent : Color.white.opacity(0.8))
+                    .frame(width: max(frame.width, 1), height: max(frame.height, 1))
+                    .position(x: frame.midX, y: frame.midY)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            subjectElements(frame: frame)
+        }
+
+        regionOverlay(frame: frame)
+
+        if tool == .crop || session.hasCrop {
             cropOverlay(frame: frame)
         }
-
-        if activeTool == .rectangle, let rect = selectionRect {
-            regionOverlay(path: Path { $0.addRect(canvasRect(rect, in: frame)) })
-        } else if activeTool == .lasso, lassoPoints.count >= 2 {
-            regionOverlay(path: lassoPath(frame: frame))
-        }
     }
 
-    /// Dims outside the crop rect, draws rule-of-thirds guides, a white border,
-    /// and (while Crop is active) draggable corner handles.
-    private func cropOverlay(frame: CGRect) -> some View {
-        let crop = cropFrame(frame: frame)
-        let active = activeTool == .crop
-        let corners = cornerPoints(of: crop)
-
-        return ZStack {
-            Path { path in
-                path.addRect(frame)
-                path.addRect(crop)
-            }
-            .fill(Color.black.opacity(0.45), style: FillStyle(eoFill: true))
-            .allowsHitTesting(false)
-
-            Path { path in
-                for index in 1...2 {
-                    let x = crop.minX + crop.width * CGFloat(index) / 3
-                    path.move(to: CGPoint(x: x, y: crop.minY))
-                    path.addLine(to: CGPoint(x: x, y: crop.maxY))
-                    let y = crop.minY + crop.height * CGFloat(index) / 3
-                    path.move(to: CGPoint(x: crop.minX, y: y))
-                    path.addLine(to: CGPoint(x: crop.maxX, y: y))
-                }
-            }
-            .stroke(Color.white.opacity(0.35), lineWidth: 1)
-            .allowsHitTesting(false)
-
-            Rectangle()
-                .stroke(Color.white, lineWidth: 2)
-                .frame(width: max(crop.width, 1), height: max(crop.height, 1))
-                .position(x: crop.midX, y: crop.midY)
+    /// One VoiceOver element per subject, so toggling never needs a touch.
+    private func subjectElements(frame: CGRect) -> some View {
+        ForEach(Array(session.overlays.enumerated()), id: \.element.id) { index, overlay in
+            let rect = CGRect(
+                x: frame.minX + overlay.bounds.minX * frame.width,
+                y: frame.minY + overlay.bounds.minY * frame.height,
+                width: overlay.bounds.width * frame.width,
+                height: overlay.bounds.height * frame.height
+            )
+            Color.clear
+                .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+                .position(x: rect.midX, y: rect.midY)
                 .allowsHitTesting(false)
-
-            if active {
-                ForEach(corners.indices, id: \.self) { index in
-                    Circle()
-                        .fill(Color.white)
-                        .frame(width: 24, height: 24)
-                        .overlay(Circle().stroke(DS.ColorRole.accent, lineWidth: 3))
-                        .shadow(radius: 2)
-                        .position(corners[index])
-                        .allowsHitTesting(false)
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Crop area")
-        .accessibilityValue(Text(cropAccessibilityValue))
-        .accessibilityHint("Swipe up or down to resize the crop")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: adjustCrop(expanding: true)
-            case .decrement: adjustCrop(expanding: false)
-            @unknown default: break
-            }
+                .accessibilityElement()
+                .accessibilityLabel(Text("Subject \(index + 1)"))
+                .accessibilityValue(subjectValue(overlay.id))
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { toggleSubject(overlay.id) }
+                .accessibilityIdentifier("adjust.subject.\(index)")
         }
     }
 
-    /// Dashed region overlay tinted by the current Keep / Remove intent.
-    private func regionOverlay(path: Path) -> some View {
-        ZStack {
-            path.fill(selectionMode.color.opacity(0.18))
-            path.stroke(selectionMode.color, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+    private func subjectValue(_ id: Int) -> String {
+        session.isKept(id) ? String(localized: "Kept") : String(localized: "Removed")
+    }
+
+    @ViewBuilder
+    private func regionOverlay(frame: CGRect) -> some View {
+        if tool == .rectangle, let rect = rectCurrent {
+            regionShape(Path(canvasRect(rect, in: frame)))
+        } else if tool == .lasso, lassoPoints.count >= 2 {
+            regionShape(lassoPath(frame: frame))
+        }
+    }
+
+    private func regionShape(_ path: Path) -> some View {
+        let tint: Color = mode == .keep ? DS.ColorRole.accent : .red
+        return ZStack {
+            path.fill(tint.opacity(0.2))
+            path.stroke(tint, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
         }
         .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private func lassoPath(frame: CGRect) -> Path {
@@ -319,98 +381,220 @@ struct StickerEditorView: View {
         return path
     }
 
-    // MARK: - Gestures
+    /// Dims outside the crop, draws thirds and a border; corner knobs only
+    /// while Crop is the active tool.
+    private func cropOverlay(frame: CGRect) -> some View {
+        let crop = cropFrame(frame: frame)
+        let active = tool == .crop
+        let corners = [
+            CGPoint(x: crop.minX, y: crop.minY),
+            CGPoint(x: crop.maxX, y: crop.minY),
+            CGPoint(x: crop.minX, y: crop.maxY),
+            CGPoint(x: crop.maxX, y: crop.maxY)
+        ]
 
-    private func dragGesture(editor: MaskEditor, frame: CGRect, canvas: CGSize) -> some Gesture {
-        DragGesture(minimumDistance: 0)
-            .onChanged { value in
-                if showZoomHint { showZoomHint = false }
-                guard !magnifying else { return }
+        return ZStack {
+            Path { path in
+                path.addRect(frame)
+                path.addRect(crop)
+            }
+            .fill(Color.black.opacity(0.45), style: FillStyle(eoFill: true))
 
-                switch activeTool {
-                case .brush, .erase:
-                    draw(editor: editor, value: value, frame: frame)
-                case .rectangle:
-                    updateRectSelection(value: value, frame: frame)
-                case .lasso:
-                    updateLasso(value: value, frame: frame)
-                case .crop:
-                    updateCrop(value: value, frame: frame)
-                case .original, .aiCut:
-                    panCanvas(value: value, canvas: canvas, imageSize: editor.base.size)
+            if active {
+                Path { path in
+                    for index in 1...2 {
+                        let x = crop.minX + crop.width * CGFloat(index) / 3
+                        path.move(to: CGPoint(x: x, y: crop.minY))
+                        path.addLine(to: CGPoint(x: x, y: crop.maxY))
+                        let y = crop.minY + crop.height * CGFloat(index) / 3
+                        path.move(to: CGPoint(x: crop.minX, y: y))
+                        path.addLine(to: CGPoint(x: crop.maxX, y: y))
+                    }
+                }
+                .stroke(Color.white.opacity(0.4), lineWidth: 1)
+            }
+
+            Rectangle()
+                .stroke(Color.white, lineWidth: 2)
+                .frame(width: max(crop.width, 1), height: max(crop.height, 1))
+                .position(x: crop.midX, y: crop.midY)
+
+            if active {
+                ForEach(corners.indices, id: \.self) { index in
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: 20, height: 20)
+                        .overlay(Circle().stroke(DS.ColorRole.accent, lineWidth: 3))
+                        .position(corners[index])
                 }
             }
-            .onEnded { _ in
-                guard !magnifying else { return }
+        }
+        .allowsHitTesting(false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text("Crop area"))
+        .accessibilityValue(Text(cropAccessibilityValue))
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: adjustCrop(expanding: true)
+            case .decrement: adjustCrop(expanding: false)
+            @unknown default: break
+            }
+        }
+        .accessibilityIdentifier("adjust.cropArea")
+    }
 
-                switch activeTool {
-                case .brush, .erase:
-                    if lastPoint != nil {
-                        editor.endStroke()
-                        hasCommittedChange = true
+    // MARK: - Gestures
+
+    private func canvasGesture(frame: CGRect, canvas: CGSize) -> some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                guard !magnifying, !isSaving else { return }
+                switch tool {
+                case .select:
+                    if !dragActive {
+                        dragActive = true
+                        panStart = pan
                     }
-                    lastPoint = nil
+                    let candidate = CGSize(
+                        width: panStart.width + value.translation.width,
+                        height: panStart.height + value.translation.height
+                    )
+                    pan = StickerGeometry.clampedPan(
+                        candidate,
+                        canvas: canvas,
+                        imageSize: session.gridSize,
+                        zoom: zoom
+                    )
+                case .brush, .erase:
+                    paint(value, frame: frame)
                 case .rectangle:
-                    commitRectSelection(editor: editor)
+                    updateRectangle(value, frame: frame)
                 case .lasso:
-                    commitLasso(editor: editor)
+                    updateLasso(value, frame: frame)
+                case .crop:
+                    updateCrop(value, frame: frame)
+                case .full:
+                    break
+                }
+            }
+            .onEnded { value in
+                guard !magnifying, !isSaving else {
+                    cancelActiveDrag()
+                    return
+                }
+                switch tool {
+                case .select:
+                    let moved = hypot(value.translation.width, value.translation.height)
+                    if dragActive && moved < 8 {
+                        // A tap, not a pan: undo the tiny shift and pick.
+                        pan = panStart
+                        selectSubject(at: value.location, frame: frame)
+                    }
+                    dragActive = false
+                case .brush, .erase:
+                    if lastBrushPoint != nil { session.endStroke() }
+                    lastBrushPoint = nil
+                case .rectangle:
+                    commitRectangle()
+                case .lasso:
+                    commitLasso()
                 case .crop:
                     finishCrop()
-                case .original, .aiCut:
-                    panning = false
-                    panStart = pan
+                case .full:
+                    break
                 }
             }
     }
 
-    private func magnifyGesture(canvas: CGSize, imageSize: CGSize) -> some Gesture {
+    private func magnifyGesture(canvas: CGSize) -> some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                if showZoomHint { showZoomHint = false }
                 if !magnifying {
                     magnifying = true
                     zoomStart = zoom
-                    panStart = pan
+                    cancelActiveDrag()
                 }
                 zoom = min(max(zoomStart * value.magnification, 1), maxZoom)
-                pan = StickerGeometry.clampedPan(pan, canvas: canvas, imageSize: imageSize, zoom: zoom)
+                pan = StickerGeometry.clampedPan(
+                    pan,
+                    canvas: canvas,
+                    imageSize: session.gridSize,
+                    zoom: zoom
+                )
             }
             .onEnded { _ in
                 magnifying = false
                 zoomStart = zoom
-                panStart = pan
-                pan = StickerGeometry.clampedPan(pan, canvas: canvas, imageSize: imageSize, zoom: zoom)
             }
     }
 
-    private func draw(editor: MaskEditor, value: DragGesture.Value, frame: CGRect) {
-        let point = StickerGeometry.normalized(value.location, in: frame)
-        if lastPoint == nil { editor.beginStroke() }
-        editor.stroke(
-            from: lastPoint ?? point,
-            to: point,
-            restoring: activeTool == .brush
-        )
-        lastPoint = point
+    /// Drops a half-made stroke or region when a second finger arrives.
+    private func cancelActiveDrag() {
+        if lastBrushPoint != nil { session.endStroke() }
+        lastBrushPoint = nil
+        rectStart = nil
+        rectCurrent = nil
+        lassoPoints = []
+        cropDragging = false
+        cropHandleInUse = nil
+        dragActive = false
     }
 
-    private func panCanvas(value: DragGesture.Value, canvas: CGSize, imageSize: CGSize) {
-        if !panning {
-            panning = true
-            panStart = pan
+    private func setZoom(_ value: CGFloat, canvas: CGSize) {
+        zoom = min(max(value, 1), maxZoom)
+        zoomStart = zoom
+        pan = StickerGeometry.clampedPan(pan, canvas: canvas, imageSize: session.gridSize, zoom: zoom)
+    }
+
+    // MARK: - Select
+
+    private func selectSubject(at location: CGPoint, frame: CGRect) {
+        guard frame.contains(location) else { return }
+        if session.analysis == .idle {
+            session.analyze()
+            return
         }
-        let candidate = CGSize(
-            width: panStart.width + value.translation.width,
-            height: panStart.height + value.translation.height
-        )
-        pan = StickerGeometry.clampedPan(candidate, canvas: canvas, imageSize: imageSize, zoom: zoom)
+        let point = StickerGeometry.normalized(location, in: frame)
+        if let id = session.toggleInstance(atNormalized: point) {
+            selectionPulse += 1
+            announceToggle(id)
+        }
     }
 
-    private func updateRectSelection(value: DragGesture.Value, frame: CGRect) {
-        let start = selectionStart ?? StickerGeometry.normalized(value.startLocation, in: frame)
-        selectionStart = start
+    private func toggleSubject(_ id: Int) {
+        session.toggleInstance(id: id)
+        selectionPulse += 1
+        announceToggle(id)
+    }
+
+    private func announceToggle(_ id: Int) {
+        let ordinal = (session.instanceIDs.firstIndex(of: id) ?? 0) + 1
+        let state = session.isKept(id) ? String(localized: "kept") : String(localized: "removed")
+        let message = String(
+            localized: "Subject \(ordinal) \(state). \(session.keptCount) of \(session.instanceIDs.count) kept."
+        )
+        UIAccessibility.post(notification: .announcement, argument: message)
+    }
+
+    // MARK: - Manual tools
+
+    private func paint(_ value: DragGesture.Value, frame: CGRect) {
+        let point = StickerGeometry.normalized(value.location, in: frame)
+        if lastBrushPoint == nil { session.beginStroke() }
+        session.stroke(
+            from: lastBrushPoint ?? point,
+            to: point,
+            radius: brushRadius,
+            restoring: tool == .brush
+        )
+        lastBrushPoint = point
+    }
+
+    private func updateRectangle(_ value: DragGesture.Value, frame: CGRect) {
+        let start = rectStart ?? StickerGeometry.normalized(value.startLocation, in: frame)
+        rectStart = start
         let current = StickerGeometry.normalized(value.location, in: frame)
-        selectionRect = CGRect(
+        rectCurrent = CGRect(
             x: min(start.x, current.x),
             y: min(start.y, current.y),
             width: abs(current.x - start.x),
@@ -418,17 +602,21 @@ struct StickerEditorView: View {
         )
     }
 
-    private func commitRectSelection(editor: MaskEditor) {
+    private func commitRectangle() {
         defer {
-            selectionStart = nil
-            selectionRect = nil
+            rectStart = nil
+            rectCurrent = nil
         }
-        guard let rect = selectionRect, rect.width > 0.01, rect.height > 0.01 else { return }
-        editor.selectRectangle(rect, removing: selectionMode.removing)
-        hasCommittedChange = true
+        guard let rect = rectCurrent, rect.width > 0.01, rect.height > 0.01 else { return }
+        if mode == .keep {
+            session.keepOnly(rect: rect)
+        } else {
+            session.apply(.rectangle(rect, restoring: false))
+        }
+        selectionPulse += 1
     }
 
-    private func updateLasso(value: DragGesture.Value, frame: CGRect) {
+    private func updateLasso(_ value: DragGesture.Value, frame: CGRect) {
         let point = StickerGeometry.normalized(value.location, in: frame)
         if let last = lassoPoints.last {
             let dx = point.x - last.x
@@ -438,101 +626,39 @@ struct StickerEditorView: View {
         lassoPoints.append(point)
     }
 
-    private func commitLasso(editor: MaskEditor) {
+    private func commitLasso() {
         defer { lassoPoints = [] }
         guard lassoPoints.count >= 3 else { return }
-        editor.selectLasso(lassoPoints, removing: selectionMode.removing)
-        hasCommittedChange = true
-    }
-
-    // MARK: - VisionKit subject lift
-
-    /// Full-screen VisionKit step. VisionKit detects every subject; the user
-    /// picks one (tap the subject, tap its chip, or press-and-hold) and its
-    /// cut-out is previewed before confirming.
-    ///
-    /// When the editor is already showing a lifted cut-out, hand the step the
-    /// **pristine original** so lifting another subject starts from the original
-    /// photo instead of compounding cuts on the previous cut-out.
-    @ViewBuilder
-    private var subjectLiftCover: some View {
-        if let editor {
-            SubjectLiftView(image: editor.isLifted ? editor.originalBase : editor.base) { cutout in
-                applyLiftedSubject(cutout)
-            }
+        if mode == .keep {
+            session.keepOnly(lasso: lassoPoints)
+        } else {
+            session.apply(.lasso(lassoPoints, restoring: false))
         }
+        selectionPulse += 1
     }
 
-    /// Adopts the VisionKit cut-out as the working image directly. The
-    /// background is already removed, so the mask starts as "keep everything"
-    /// and there is no alpha-to-mask bridge to misalign. Restore, Erase,
-    /// Rectangle, Lasso, Crop and Original now operate on the clean cut-out.
-    private func applyLiftedSubject(_ cutout: UIImage) {
-        guard let editor else { return }
-        guard cutout.size.width > 0, cutout.size.height > 0 else {
-            alertMessage = "Couldn't read the lifted subject."
-            return
-        }
-        let radius = editor.brushRadius
-        let updated = MaskEditor(
-            base: cutout,
-            mask: nil,
-            maxDimension: 1024,
-            originalBase: editor.originalBase
-        )
-        updated.brushRadius = radius
-        self.editor = updated
-        activeTool = .aiCut
-        hasCommittedChange = true
-        applyInitialZoom(canvas: canvasSize, imageSize: updated.base.size, force: true)
-        successPulse += 1
-        flash("Subject lifted · refine with the manual tools.", duration: 2.0)
-    }
+    // MARK: - Crop
 
-    /// Restores the pristine pre-lift photo and drops back to neutral editing.
-    /// Called after the user confirms the destructive Original action.
-    private func restoreOriginalPhoto() {
-        guard let editor else { return }
-        editor.restoreOriginal()
-        resetCrop()
-        hasCommittedChange = false
-        applyInitialZoom(canvas: canvasSize, imageSize: editor.base.size, force: true)
-        flash("Original photo restored")
-    }
-
-    private func flash(_ text: String, duration: TimeInterval = 1.2) {
-        instanceFeedback = text
-        feedbackTask?.cancel()
-        feedbackTask = Task {
-            try? await Task.sleep(for: .seconds(duration))
-            if Task.isCancelled { return }
-            instanceFeedback = nil
-        }
-    }
-
-    // MARK: - Crop gestures
-
-    private func updateCrop(value: DragGesture.Value, frame: CGRect) {
+    private func updateCrop(_ value: DragGesture.Value, frame: CGRect) {
         if !cropDragging {
             cropDragging = true
-            cropInitialRect = cropRect
-            cropActiveHandle = cropHandle(at: value.startLocation, in: cropFrame(frame: frame))
+            cropInitial = session.cropRect
+            cropHandleInUse = cropHandle(at: value.startLocation, in: cropFrame(frame: frame))
         }
-
-        let handle = cropActiveHandle ?? .new
+        let handle = cropHandleInUse ?? .new
         if handle == .new {
             let start = StickerGeometry.normalized(value.startLocation, in: frame)
             let current = StickerGeometry.normalized(value.location, in: frame)
-            cropRect = CGRect(
+            session.cropRect = CGRect(
                 x: min(start.x, current.x),
                 y: min(start.y, current.y),
                 width: abs(current.x - start.x),
                 height: abs(current.y - start.y)
             )
         } else {
-            cropRect = updatedCropRect(
+            session.cropRect = updatedCropRect(
                 handle: handle,
-                initial: cropInitialRect,
+                initial: cropInitial,
                 translation: value.translation,
                 frame: frame
             )
@@ -541,33 +667,14 @@ struct StickerEditorView: View {
 
     private func finishCrop() {
         cropDragging = false
-        cropActiveHandle = nil
-        if cropRect.width < 0.08 || cropRect.height < 0.08 {
-            cropRect = Self.fullCrop
+        cropHandleInUse = nil
+        let rect = session.cropRect
+        if rect.width < 0.08 || rect.height < 0.08 {
+            session.resetCrop()
         }
     }
 
-    private func resetCrop() {
-        cropRect = Self.fullCrop
-        cropInitialRect = Self.fullCrop
-        cropDragging = false
-        cropActiveHandle = nil
-    }
-
-    /// Bakes the current crop into the working image and keeps editing open.
-    /// Only the final Apply commits and dismisses.
-    private func applyCropNow() {
-        guard let editor, hasCrop else { return }
-        editor.applyCrop(cropRect)
-        resetCrop()
-        hasCommittedChange = true
-        applyInitialZoom(canvas: canvasSize, imageSize: editor.base.size, force: true)
-        flash("Crop applied")
-    }
-
     private func cropHandle(at point: CGPoint, in crop: CGRect) -> CropHandle {
-        guard hasCrop else { return .new }
-        let threshold: CGFloat = 44
         let corners: [(CropHandle, CGPoint)] = [
             (.topLeft, CGPoint(x: crop.minX, y: crop.minY)),
             (.topRight, CGPoint(x: crop.maxX, y: crop.minY)),
@@ -577,9 +684,9 @@ struct StickerEditorView: View {
         for (handle, corner) in corners {
             let dx = point.x - corner.x
             let dy = point.y - corner.y
-            if (dx * dx + dy * dy).squareRoot() <= threshold { return handle }
+            if (dx * dx + dy * dy).squareRoot() <= DS.minTapTarget { return handle }
         }
-        if crop.insetBy(dx: -24, dy: -24).contains(point) { return .move }
+        if session.hasCrop, crop.insetBy(dx: -24, dy: -24).contains(point) { return .move }
         return .new
     }
 
@@ -618,44 +725,54 @@ struct StickerEditorView: View {
         case .bottomRight:
             let maxX = max(min(1, initial.maxX + dx), initial.minX + minSize)
             let maxY = max(min(1, initial.maxY + dy), initial.minY + minSize)
-            return CGRect(x: initial.minX, y: initial.minY, width: maxX - initial.minX, height: maxY - initial.minY)
+            return CGRect(
+                x: initial.minX,
+                y: initial.minY,
+                width: maxX - initial.minX,
+                height: maxY - initial.minY
+            )
 
         case .new:
             return initial
         }
     }
 
-    // MARK: - Coordinate convention
-    //
-    // `StickerGeometry` maps a canvas touch onto normalized 0...1 coordinates
-    // with a TOP-LEFT origin, against the exact displayed image rect (letterbox,
-    // zoom and pan included). `MaskEditor` (stroke, selectRectangle, selectLasso,
-    // instanceID(at:), render(croppedTo:), applyCrop) uses the SAME top-left
-    // convention, so no Y conversion is needed at this boundary.
+    /// Largest centred crop with the given pixel aspect ratio (width / height).
+    private func applyRatio(_ ratio: CGFloat?) {
+        guard let ratio else {
+            session.resetCrop()
+            return
+        }
+        let grid = session.gridSize
+        guard grid.width > 0, grid.height > 0 else { return }
+        var width: CGFloat = 1
+        var height = width * grid.width / (ratio * grid.height)
+        if height > 1 {
+            height = 1
+            width = height * ratio * grid.height / grid.width
+        }
+        session.cropRect = CGRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
+    }
 
-    // MARK: - Geometry
+    private func adjustCrop(expanding: Bool) {
+        let rect = session.cropRect
+        let delta: CGFloat = expanding ? 0.05 : -0.05
+        let width = min(max(rect.width + delta, 0.1), 1)
+        let height = min(max(rect.height + delta, 0.1), 1)
+        let x = min(max(0, rect.midX - width / 2), 1 - width)
+        let y = min(max(0, rect.midY - height / 2), 1 - height)
+        session.cropRect = CGRect(x: x, y: y, width: width, height: height)
+    }
 
-    /// Fills the canvas at open so the image doesn't sit inside wide checkerboard
-    /// margins, capped so extreme aspect ratios don't crop too aggressively.
-    private func applyInitialZoom(canvas: CGSize, imageSize: CGSize, force: Bool = false) {
-        guard force || !didSetInitialZoom,
-              canvas.width > 0, canvas.height > 0,
-              imageSize.width > 0, imageSize.height > 0 else { return }
-        didSetInitialZoom = true
-        let fit = min(canvas.width / imageSize.width, canvas.height / imageSize.height)
-        let fill = max(canvas.width / imageSize.width, canvas.height / imageSize.height)
-        guard fit > 0 else { return }
-        zoom = min(max(fill / fit, 1), 2)
-        pan = .zero
+    private var cropAccessibilityValue: String {
+        let rect = session.cropRect
+        let width = Int((rect.width * 100).rounded())
+        let height = Int((rect.height * 100).rounded())
+        return String(localized: "Crop \(width) percent by \(height) percent")
     }
 
     private func cropFrame(frame: CGRect) -> CGRect {
-        CGRect(
-            x: frame.minX + cropRect.minX * frame.width,
-            y: frame.minY + cropRect.minY * frame.height,
-            width: cropRect.width * frame.width,
-            height: cropRect.height * frame.height
-        )
+        canvasRect(session.cropRect, in: frame)
     }
 
     private func canvasRect(_ normalized: CGRect, in frame: CGRect) -> CGRect {
@@ -667,475 +784,327 @@ struct StickerEditorView: View {
         )
     }
 
-    private func cornerPoints(of crop: CGRect) -> [CGPoint] {
-        [
-            CGPoint(x: crop.minX, y: crop.minY),
-            CGPoint(x: crop.maxX, y: crop.minY),
-            CGPoint(x: crop.minX, y: crop.maxY),
-            CGPoint(x: crop.maxX, y: crop.maxY)
-        ]
-    }
-
-    /// VoiceOver value for the crop rect, in normalized percentages.
-    private var cropAccessibilityValue: String {
-        let x = Int((cropRect.minX * 100).rounded())
-        let y = Int((cropRect.minY * 100).rounded())
-        let width = Int((cropRect.width * 100).rounded())
-        let height = Int((cropRect.height * 100).rounded())
-        return "x \(x) percent, y \(y) percent, \(width) percent wide, \(height) percent tall"
-    }
-
-    /// VoiceOver-adjustable resize of the crop, kept centered and in bounds.
-    private func adjustCrop(expanding: Bool) {
-        let step: CGFloat = 0.05
-        let delta = expanding ? step : -step
-        let minSize: CGFloat = 0.1
-        let newWidth = min(max(cropRect.width + delta, minSize), 1)
-        let newHeight = min(max(cropRect.height + delta, minSize), 1)
-        let x = min(max(0, cropRect.midX - newWidth / 2), 1 - newWidth)
-        let y = min(max(0, cropRect.midY - newHeight / 2), 1 - newHeight)
-        cropRect = CGRect(x: x, y: y, width: newWidth, height: newHeight)
-    }
-
     // MARK: - Control layer
 
     private var controlLayer: some View {
-        VStack(spacing: 12) {
-            contextRow
+        VStack(spacing: DS.Space.sm) {
+            if isSaving {
+                HStack(spacing: DS.Space.sm) {
+                    ProgressView()
+                    Text(saveStage ?? String(localized: "Saving"))
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                }
+                .frame(minHeight: DS.minTapTarget)
+                .accessibilityElement(children: .combine)
+            } else {
+                Text(hintText)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityIdentifier("adjust.hint")
 
-            toolGrid
+                contextRow
+                    .transition(.opacity)
+            }
 
-            Divider()
-
-            actionBar
+            toolStrip
+                .disabled(isSaving)
         }
         .padding(.horizontal, DS.Space.lg)
-        .padding(.top, DS.Space.md)
-        .padding(.bottom, DS.Space.xs)
-        .background(.regularMaterial, ignoresSafeAreaEdges: .bottom)
-        .overlay(alignment: .top) { Divider() }
-        .animation(reduceMotion ? nil : DS.Motion.standard, value: activeTool)
+        .padding(.top, DS.Space.sm)
+        .padding(.bottom, DS.Space.sm)
+        .animation(reduceMotion ? nil : DS.Motion.quick, value: tool)
+    }
+
+    private var hintText: String {
+        switch tool {
+        case .select:
+            switch session.analysis {
+            case .idle:
+                return String(localized: "Tap the photo to find its subjects. Apple Vision runs on this iPhone.")
+            case .finding:
+                return String(localized: "Finding subjects…")
+            case .failed:
+                return String(localized: "Couldn't find subjects. The manual tools still work.")
+            case .noSubjects:
+                return String(localized: "No subjects found. Use Rectangle or Lasso to mark what to keep.")
+            case .found:
+                if session.ladderSource == .visionKitSubject {
+                    return String(localized: "One subject found. Tap it to keep or remove it.")
+                }
+                let kept = session.keptCount
+                let total = session.instanceIDs.count
+                return String(localized: "Tap a subject to keep or remove it. \(kept) of \(total) kept.")
+            }
+        case .rectangle:
+            return mode == .keep
+                ? String(localized: "Drag to mark the area to keep. Everything outside is removed.")
+                : String(localized: "Drag to mark an area to remove.")
+        case .lasso:
+            return mode == .keep
+                ? String(localized: "Draw around the area to keep. Everything outside is removed.")
+                : String(localized: "Draw around an area to remove.")
+        case .brush:
+            return String(localized: "Paint to bring removed areas back. Use Select to move the photo.")
+        case .erase:
+            return String(localized: "Paint to remove areas. Use Select to move the photo.")
+        case .crop:
+            return String(localized: "Drag the corners to frame the sticker.")
+        case .full:
+            return ""
+        }
     }
 
     @ViewBuilder
     private var contextRow: some View {
-        switch activeTool {
-        case .brush, .erase:
-            VStack(spacing: 6) {
-                brushRow
-                Text(activeTool == .brush
-                     ? "Restore brings removed pixels back."
-                     : "Erase removes pixels.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-            }
-
+        switch tool {
         case .rectangle, .lasso:
-            VStack(spacing: 6) {
-                modeToggle
-                Text("Applies to Rectangle and Lasso · Keep restores pixels, Remove erases them.")
+            Picker("Mode", selection: $mode) {
+                Text("Keep").tag(KeepRemove.keep)
+                Text("Remove").tag(KeepRemove.remove)
+            }
+            .pickerStyle(.segmented)
+            .controlSize(.large)
+            .frame(minHeight: DS.minTapTarget)
+            .accessibilityIdentifier("adjust.modePicker")
+
+        case .brush, .erase:
+            HStack(spacing: DS.Space.md) {
+                Image(systemName: "circle.fill")
                     .font(.caption2)
                     .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+                    .accessibilityHidden(true)
+                Slider(value: $brushRadius, in: 0.02...0.25)
+                    .frame(minHeight: DS.minTapTarget)
+                    .accessibilityLabel(Text("Brush size"))
+                    .accessibilityValue(Text("\(Int((brushRadius * 400).rounded())) percent"))
+                    .accessibilityIdentifier("adjust.brushSize")
+                Image(systemName: "circle.fill")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
             }
 
         case .crop:
-            VStack(spacing: 8) {
-                Text("Frame the image, then Apply crop to bake it into the photo.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-
-                HStack(spacing: 12) {
-                    Button("Reset") { resetCrop() }
-                        .buttonStyle(.glass)
-                        .frame(minHeight: 44)
-                        .disabled(!hasCrop)
-                        .accessibilityLabel("Reset crop")
-
-                    Button("Apply crop") { applyCropNow() }
-                        .buttonStyle(.glass)
-                        .frame(minHeight: 44)
-                        .disabled(!hasCrop)
-                        .accessibilityLabel("Apply crop to the working image")
+            HStack(spacing: DS.Space.md) {
+                Menu {
+                    Button("Free") { applyRatio(nil) }
+                    Button("1:1") { applyRatio(1) }
+                    Button("4:3") { applyRatio(4.0 / 3.0) }
+                    Button("3:4") { applyRatio(3.0 / 4.0) }
+                    Button("16:9") { applyRatio(16.0 / 9.0) }
+                } label: {
+                    Label("Ratio", systemImage: "aspectratio")
+                        .frame(minHeight: DS.minTapTarget)
                 }
+                .accessibilityIdentifier("adjust.cropRatio")
+
+                Spacer(minLength: 0)
+
+                Button("Reset Crop") { session.resetCrop() }
+                    .frame(minHeight: DS.minTapTarget)
+                    .disabled(!session.hasCrop)
+                    .accessibilityIdentifier("adjust.cropReset")
             }
 
-        case .aiCut:
-            VStack(spacing: 8) {
-                if editor?.isLifted ?? false {
-                    Text("Subject lifted. Refine with Restore, Erase, Rectangle, Lasso or Crop.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Lift Another Subject") { showSubjectLift = true }
-                        .buttonStyle(.glass)
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("Open the subject lift step again")
-                } else {
-                    Text("Intelligent Cut lifts subjects on-device with VisionKit.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .multilineTextAlignment(.center)
-                    Button("Lift Subject") { showSubjectLift = true }
-                        .buttonStyle(.glass)
-                        .frame(minHeight: 44)
-                        .accessibilityLabel("Open the subject lift step")
+        case .select, .full:
+            EmptyView()
+        }
+    }
+
+    // MARK: - Tool strip (the one custom glass control)
+
+    @ViewBuilder
+    private var toolStrip: some View {
+        if typeSize >= .accessibility1 {
+            toolsMenu
+        } else {
+            GlassEffectContainer {
+                ScrollViewReader { proxy in
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: DS.Space.xs) {
+                            ForEach(AdjustTool.allCases) { item in
+                                toolButton(item)
+                            }
+                        }
+                        .padding(DS.Space.xs)
+                    }
+                    .onChange(of: tool) { _, newTool in
+                        withAnimation(reduceMotion ? nil : DS.Motion.quick) {
+                            proxy.scrollTo(newTool, anchor: .center)
+                        }
+                    }
                 }
+                .modifier(StripChrome(solid: reduceTransparency))
             }
-
-        case .original:
-            Text("Brings back the whole image. Nothing is removed.")
-                .font(.caption)
-                .foregroundStyle(.secondary)
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("adjust.toolStrip")
         }
     }
 
-    private var brushRow: some View {
-        HStack(spacing: DS.Space.md) {
-            Image(systemName: "circle.fill")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-
-            Slider(value: brushBinding, in: 0.02...0.3)
-                .accessibilityLabel("Paint size")
-                .accessibilityValue(Text(brushAccessibilityValue))
-
-            Image(systemName: "circle.fill")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-        }
-        .padding(.horizontal, DS.Space.xs)
-    }
-
-    // MARK: - Keep / Remove (equal-weight mode control)
-
-    private var modeToggle: some View {
-        HStack(spacing: 2) {
-            modeSegment(.keep)
-            modeSegment(.remove)
-        }
-        .padding(2)
-        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-    }
-
-    private func modeSegment(_ mode: SelectionMode) -> some View {
-        let selected = selectionMode == mode
+    private func toolButton(_ item: AdjustTool) -> some View {
+        let selected = tool == item && item != .full
         return Button {
-            selectionMode = mode
+            choose(item)
         } label: {
-            HStack(spacing: 6) {
-                Image(systemName: mode.symbol)
-                    .font(.footnote.weight(.semibold))
-                Text(mode.title)
-                    .font(.subheadline.weight(.semibold))
+            VStack(spacing: 2) {
+                Image(systemName: item.symbol)
+                    .symbolVariant(selected ? .fill : .none)
+                    .font(.title3)
+                    .frame(height: 24)
+                Text(item.title)
+                    .font(.caption)
+                    .lineLimit(1)
             }
-            .foregroundStyle(Color.primary)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(minWidth: 60, minHeight: 56)
+            .padding(.horizontal, 4)
+            .foregroundStyle(selected ? DS.ColorRole.accent : Color.primary)
             .background {
                 if selected {
-                    Capsule()
-                        .fill(Color(uiColor: .systemBackground))
-                        .shadow(color: .black.opacity(0.12), radius: 2, y: 1)
+                    Capsule().fill(DS.ColorRole.accent.opacity(0.16))
                 }
             }
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel("\(mode.title) mode")
-        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
+        .accessibilityLabel(Text(item.title))
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(item.identifier)
+        .id(item)
     }
 
-    // MARK: - Tool grid
-
-    private var toolGrid: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 8) {
-                toolButton(.aiCut)
-                toolButton(.rectangle)
-                toolButton(.lasso)
-                toolButton(.crop)
-            }
-            HStack(spacing: 8) {
-                toolButton(.original)
-                toolButton(.brush)
-                toolButton(.erase)
-            }
-        }
-    }
-
-    private func toolButton(_ tool: Tool) -> some View {
-        let selected = activeTool == tool
-        return Button {
-            select(tool)
-        } label: {
-            VStack(spacing: DS.Space.sm) {
-                Image(systemName: tool.symbol)
-                    .font(.title3)
-                    .frame(width: 36, height: 34)
-                    .background(
-                        RoundedRectangle(cornerRadius: DS.Radius.badge, style: .continuous)
-                            .fill(selected ? Color(uiColor: .systemGray5) : Color.clear)
+    /// Large text sizes: the strip becomes one menu listing every tool.
+    private var toolsMenu: some View {
+        Menu {
+            ForEach(AdjustTool.allCases) { item in
+                Button {
+                    choose(item)
+                } label: {
+                    Label(
+                        item.title,
+                        systemImage: tool == item && item != .full ? "checkmark" : item.symbol
                     )
-
-                Text(tool.title)
-                    .font(DS.TextRole.caption)
-                    .foregroundStyle(selected ? .primary : .secondary)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
+                }
             }
-            .frame(maxWidth: .infinity, minHeight: 58)
-            .contentShape(Rectangle())
+        } label: {
+            Label(tool.title, systemImage: tool.symbol)
+                .frame(maxWidth: .infinity, minHeight: 56)
         }
-        .buttonStyle(.plain)
-        .accessibilityLabel(tool.title)
-        .accessibilityAddTraits(selected ? .isSelected : AccessibilityTraits())
+        .buttonStyle(.glass)
+        .accessibilityLabel(Text("Tools"))
+        .accessibilityValue(Text(tool.title))
+        .accessibilityIdentifier("adjust.toolStrip")
     }
 
-    // MARK: - Action bar
-
-    /// Secondary tool row: undo / redo only. Cancel and Apply live in the
-    /// navigation bar (the standardized placement), so the bottom bar stays a
-    /// pure tool layer.
-    private var actionBar: some View {
-        HStack(spacing: DS.Space.sm) {
-            Spacer(minLength: 0)
-
-            Button {
-                editor?.undo()
-                hasCommittedChange = true
-            } label: {
-                Image(systemName: "arrow.uturn.backward")
-                    .font(.body.weight(.medium))
-                    .frame(minWidth: DS.minTapTarget, minHeight: DS.minTapTarget)
+    private func choose(_ item: AdjustTool) {
+        cancelActiveDrag()
+        selectionPulse += 1
+        switch item {
+        case .full:
+            if session.hasEdits {
+                showFullConfirm = true
+            } else if session.usingAnalysis {
+                session.keepWholeImage()
             }
-            .buttonStyle(.glass)
-            .disabled(!(editor?.canUndo ?? false))
-            .accessibilityLabel("Undo")
-
-            Button {
-                editor?.redo()
-                hasCommittedChange = true
-            } label: {
-                Image(systemName: "arrow.uturn.forward")
-                    .font(.body.weight(.medium))
-                    .frame(minWidth: DS.minTapTarget, minHeight: DS.minTapTarget)
-            }
-            .buttonStyle(.glass)
-            .disabled(!(editor?.canRedo ?? false))
-            .accessibilityLabel("Redo")
-
-            Spacer(minLength: 0)
+        case .select:
+            tool = .select
+            if session.analysis == .idle { session.analyze() }
+        default:
+            tool = item
         }
-        .font(.body)
     }
 
-    // MARK: - Tool state
-
-    private var brushBinding: Binding<CGFloat> {
-        Binding(
-            get: { editor?.brushRadius ?? 0.08 },
-            set: { editor?.brushRadius = $0 }
-        )
-    }
-
-    private var brushAccessibilityValue: String {
-        let percent = Int(((editor?.brushRadius ?? 0.08) * 100).rounded())
-        return "\(percent) percent"
-    }
-
-    private func select(_ tool: Tool) {
-        switch tool {
-        case .aiCut:
-            // Intelligent Cut is an action, not a paint mode: open the
-            // VisionKit subject-lift step. Cancel leaves the editor untouched.
-            guard !isSaving else { return }
-            showSubjectLift = true
-
-        case .original:
-            activeTool = .original
-            guard let editor else { return }
-            if editor.isLifted {
-                // The working image is the lifted cut-out; showing the original
-                // means resetting to the pre-lift photo. Confirm first.
-                showOriginalResetConfirm = true
-            } else if hasCommittedChange {
-                // setInstances([]) restores the whole image for both instance and
-                // manual editors, and is an undoable step. Any baked crop stays.
-                editor.setInstances([])
-                hasCommittedChange = false
-                flash("Whole image restored")
-            }
-
-        case .brush, .erase, .rectangle, .lasso, .crop:
-            activeTool = tool
-            lastPoint = nil
-            selectionStart = nil
-            selectionRect = nil
-            lassoPoints = []
-        }
+    private func restoreWholeImage() {
+        session.keepWholeImage()
+        session.resetCrop()
     }
 
     // MARK: - Loading
 
-    @MainActor
-    private func load() async {
-        guard !didLoad else { return }
-        didLoad = true
-        isLoading = true
-        defer { isLoading = false }
-
-        guard let loaded = StickerSourceStore.image(for: source) else {
-            loadErrorMessage = "Couldn't read this photo."
+    private func start() async {
+        guard !didStart else { return }
+        didStart = true
+        let source = self.source
+        let loaded = await Task.detached(priority: .userInitiated) {
+            StickerSourceStore.image(for: source)
+        }.value
+        guard let loaded else {
+            session.loadFailed = true
             return
         }
-        let base = loaded.upNormalized() ?? loaded
-
-        // No automatic cut-out: start on Original with everything kept. VisionKit
-        // only runs when the user taps Intelligent Cut.
-        let editor = MaskEditor(base: base, mask: nil, maxDimension: 1024)
-        self.editor = editor
-        activeTool = .original
-        hasCommittedChange = false
+        await session.prepare(
+            image: loaded,
+            preAnalyzed: preAnalyzed,
+            analyzeNow: initialBackground == .aiCut && preAnalyzed == nil
+        )
     }
 
-    private func retry() {
-        didLoad = false
-        loadErrorMessage = nil
-        isLoading = true
-        Task { await load() }
+    private func retryLoad() {
+        didStart = false
+        session.loadFailed = false
+        Task { await start() }
     }
 
     // MARK: - Finish
 
     private func cancel() {
-        dismiss()
+        if session.hasEdits {
+            showDiscard = true
+        } else {
+            dismiss()
+        }
     }
 
+    /// Renders the model at 512, encodes the sticker and hands it back. The
+    /// source file is already in storage; the sticker keeps pointing at it.
     private func apply() {
-        guard let editor, !isSaving else { return }
+        guard !isSaving else { return }
         isSaving = true
-        applyStage = .loading
-
-        let crop = hasCrop ? cropRect : nil
-        guard let image = editor.render(croppedTo: crop) else {
-            isSaving = false
-            applyStage = nil
-            alertMessage = "Couldn't render the edited image."
-            return
-        }
-
+        saveStage = String(localized: "Preparing")
         let source = self.source
 
-        creationTask = Task {
-            do {
-                // Encode off the main actor so the stage overlay can update.
-                let sticker = try await Task.detached(priority: .userInitiated) {
-                    try StickerFactory.encodeStatic(image, source: source) { stage in
-                        Task { @MainActor in
-                            applyStage = stage
-                        }
-                    }
-                }.value
-                if Task.isCancelled { return }
+        Task {
+            guard let image = await session.renderFinal() else {
                 isSaving = false
-                applyStage = nil
+                saveStage = nil
+                errorMessage = String(localized: "Couldn't render the edited image.")
+                return
+            }
+            do {
+                saveStage = String(localized: "Optimizing WebP")
+                let sticker = try await Task.detached(priority: .userInitiated) {
+                    try StickerFactory.encodeStatic(image, source: source)
+                }.value
+                report?.note = session.summaryNote()
+                isSaving = false
+                saveStage = nil
                 successPulse += 1
                 onDone(sticker)
                 dismiss()
             } catch {
-                if Task.isCancelled { return }
                 isSaving = false
-                applyStage = nil
-                alertMessage = (error as? LocalizedError)?.errorDescription
+                saveStage = nil
+                errorMessage = (error as? LocalizedError)?.errorDescription
                     ?? error.localizedDescription
             }
         }
     }
 
-    /// Cancels an in-flight encode and clears the overlay. The static encode is
-    /// synchronous, so this mostly discards the result; see the service-hook note
-    /// for true mid-encode cancellation.
-    private func cancelApply() {
-        creationTask?.cancel()
-        creationTask = nil
-        isSaving = false
-        applyStage = nil
-    }
-
-    private var alertBinding: Binding<Bool> {
+    private var errorBinding: Binding<Bool> {
         Binding(
-            get: { alertMessage != nil },
-            set: { if !$0 { alertMessage = nil } }
+            get: { errorMessage != nil },
+            set: { if !$0 { errorMessage = nil } }
         )
     }
 
     // MARK: - Types
 
-    private enum Tool: String, Identifiable, Equatable {
-        case aiCut
-        case rectangle
-        case lasso
-        case crop
-        case original
-        case brush
-        case erase
-
-        var id: String { rawValue }
-
-        var title: String {
-            switch self {
-            case .aiCut: "Intelligent Cut"
-            case .rectangle: "Rectangle"
-            case .lasso: "Lasso"
-            case .crop: "Crop"
-            case .original: "Original"
-            case .brush: "Restore"
-            case .erase: "Erase"
-            }
-        }
-
-        var symbol: String {
-            switch self {
-            case .aiCut: "person.crop.rectangle"
-            case .rectangle: "rectangle.dashed"
-            case .lasso: "lasso"
-            case .crop: "crop"
-            case .original: "photo"
-            case .brush: "paintbrush.pointed"
-            case .erase: "eraser"
-            }
-        }
-    }
-
-    private enum SelectionMode: Equatable {
+    private enum KeepRemove: Hashable {
         case keep
         case remove
-
-        var title: String {
-            switch self {
-            case .keep: "Keep"
-            case .remove: "Remove"
-            }
-        }
-
-        var removing: Bool { self == .remove }
-
-        var symbol: String {
-            switch self {
-            case .keep: "checkmark.circle"
-            case .remove: "minus.circle"
-            }
-        }
-
-        var color: Color {
-            switch self {
-            case .keep: .green
-            case .remove: .red
-            }
-        }
     }
 
     private enum CropHandle: Equatable {
@@ -1148,29 +1117,16 @@ struct StickerEditorView: View {
     }
 }
 
-/// Grey checkerboard that reads transparency in the canvas. Content layer.
-private struct CheckerboardView: View {
-    private let cell: CGFloat = 14
+/// The strip's background: Liquid Glass, or a solid fill when Reduce
+/// Transparency is on. One glass layer, never stacked.
+private struct StripChrome: ViewModifier {
+    let solid: Bool
 
-    var body: some View {
-        Canvas { context, size in
-            let light = Color(uiColor: .systemGray5)
-            let dark = Color(uiColor: .systemGray3)
-            let columns = max(1, Int(ceil(size.width / cell)))
-            let rows = max(1, Int(ceil(size.height / cell)))
-
-            for row in 0..<rows {
-                for column in 0..<columns {
-                    let rect = CGRect(
-                        x: CGFloat(column) * cell,
-                        y: CGFloat(row) * cell,
-                        width: cell,
-                        height: cell
-                    )
-                    let color = (row + column).isMultiple(of: 2) ? light : dark
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
+    func body(content: Content) -> some View {
+        if solid {
+            content.background(Color(uiColor: .secondarySystemBackground), in: Capsule())
+        } else {
+            content.glassEffect(.regular.interactive(), in: Capsule())
         }
     }
 }
@@ -1185,23 +1141,8 @@ private func previewEditorSource() -> StickerSource {
     StickerEditorView(source: previewEditorSource()) { _ in }
 }
 
-#Preview("Dark") {
+#Preview("Dark, largest type") {
     StickerEditorView(source: previewEditorSource()) { _ in }
         .preferredColorScheme(.dark)
-}
-
-#Preview("Largest Dynamic Type") {
-    StickerEditorView(source: previewEditorSource()) { _ in }
         .dynamicTypeSize(.accessibility5)
 }
-
-#Preview("Small iPhone (SE)") {
-    StickerEditorView(source: previewEditorSource()) { _ in }
-        .frame(width: 375, height: 667)
-}
-
-#Preview("Large iPhone (Pro Max)") {
-    StickerEditorView(source: previewEditorSource()) { _ in }
-        .frame(width: 430, height: 932)
-}
-
