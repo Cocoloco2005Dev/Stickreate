@@ -1,11 +1,11 @@
 import SwiftUI
 import UIKit
 import SDWebImage
-import SDWebImageWebPCoder
 
-/// Large, near-full-screen preview of one sticker. Animated stickers play their
-/// WebP; static stickers show their PNG preview. The action callbacks are
-/// optional: pass none for a read-only preview (e.g. from the export sheet).
+/// Large preview of one sticker. Animated stickers loop, static stickers show
+/// their still. Callers present it as a sheet; it asks for medium and large
+/// detents with a grabber itself. The action callbacks are optional: pass none
+/// for a read-only preview (the Create queue and the export sheet do).
 struct StickerPreviewSheet: View {
     let item: StickerItem
     var isCover: Bool = false
@@ -18,105 +18,113 @@ struct StickerPreviewSheet: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var isPlaying = true
-    /// The corner transport is hidden by default; tapping the sticker shows it,
-    /// it fades out ~2 s later, and it stays visible while paused.
-    @State private var controlsVisible = false
-    @State private var hideTask: Task<Void, Never>?
+    @State private var image: UIImage?
+    @State private var didLoad = false
 
-    private var staticImage: UIImage? {
-        UIImage(data: item.previewData)
-    }
+    private var isAnimated: Bool { item.kind == .animated }
 
     private var hasActions: Bool {
-        onEdit != nil || onEmojis != nil || onSetCover != nil || onDuplicate != nil || onDelete != nil
+        onEdit != nil || onEmojis != nil || onSetCover != nil
+            || onDuplicate != nil || onDelete != nil
     }
+
+    private var byteLimit: Int {
+        isAnimated ? Limits.maxAnimatedBytes : Limits.maxStaticBytes
+    }
+
+    private var isOverLimit: Bool { item.stickerData.count > byteLimit }
 
     var body: some View {
         NavigationStack {
-            VStack(spacing: DS.Space.lg) {
-                preview
-                details
+            ScrollView {
+                VStack(spacing: DS.Space.xl) {
+                    preview
+                    details
+                }
+                .padding(.horizontal, DS.Space.xl)
+                .padding(.vertical, DS.Space.lg)
+                .frame(maxWidth: .infinity)
             }
-            .padding(.horizontal, DS.Space.xl)
-            .padding(.bottom, DS.Space.sm)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemBackground))
             .navigationTitle("Preview")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .accessibilityLabel("Close preview")
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                        .accessibilityIdentifier("preview.done")
                 }
             }
-            .safeAreaInset(edge: .bottom) { bottomBar }
-            .onAppear {
-                if item.kind == .animated { revealControls() }
+            .safeAreaBar(edge: .bottom) {
+                if hasActions {
+                    actionRow
+                        .padding(.horizontal, DS.Space.lg)
+                        .padding(.vertical, DS.Space.sm)
+                }
             }
-            .onDisappear { hideTask?.cancel() }
+        }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+        .task(id: item.id) { await load() }
+        .onAppear {
+            if reduceMotion { isPlaying = false }
         }
     }
 
-    @ViewBuilder
-    private var bottomBar: some View {
-        if hasActions {
-            actions
-        }
+    // MARK: - Loading
+
+    /// Animated stickers decode the WebP payload (frames kept), static ones the
+    /// PNG preview. Both go through the cached off-main decoder.
+    private func load() async {
+        let data = isAnimated ? item.stickerData : item.previewData
+        image = await StickerFactory.previewImage(from: data, maxPixelSize: 512)
+        didLoad = true
     }
 
     // MARK: - Preview
 
     private var preview: some View {
-        GeometryReader { proxy in
-            let side = max(1, min(proxy.size.width, proxy.size.height))
+        ZStack {
+            CheckerboardView(cell: 12)
 
-            ZStack {
-                CheckerboardBackground()
-
-                if item.kind == .animated {
-                    AnimatedStickerView(
-                        data: item.stickerData,
-                        fallback: staticImage,
-                        isPlaying: $isPlaying
-                    )
-                } else if let staticImage {
-                    Image(uiImage: staticImage)
+            if let image {
+                if isAnimated {
+                    AnimatedStickerView(image: image, isPlaying: $isPlaying)
+                        .padding(DS.Space.md)
+                } else {
+                    Image(uiImage: image)
                         .resizable()
                         .scaledToFit()
-                } else {
-                    Image(systemName: "photo")
-                        .font(.largeTitle)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .frame(width: side, height: side)
-            .clipShape(RoundedRectangle(cornerRadius: DS.Radius.large, style: .continuous))
-            .overlay(alignment: .bottomTrailing) {
-                if showPlayPause {
-                    playPauseButton
                         .padding(DS.Space.md)
-                        .transition(.opacity)
                 }
+            } else if didLoad {
+                Image(systemName: "photo")
+                    .font(.largeTitle)
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            } else {
+                ProgressView()
             }
-            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.large, style: .continuous))
-            .onTapGesture { toggleControls() }
-            .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel(item.kind == .animated ? "Animated sticker preview" : "Sticker preview")
         }
+        .aspectRatio(1, contentMode: .fit)
+        .frame(maxWidth: 360)
+        .clipShape(RoundedRectangle(cornerRadius: DS.Radius.large, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            if isAnimated, image != nil {
+                playPauseButton
+                    .padding(DS.Space.md)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(isAnimated ? "Animated sticker preview" : "Sticker preview")
+        .accessibilityIdentifier("preview.image")
     }
 
-    /// Small corner transport — control layer → glass, kept out of the sticker's
-    /// center so the preview stays readable.
+    /// Small corner transport. Control layer, so glass is correct here.
     private var playPauseButton: some View {
         Button {
-            togglePlayback()
+            isPlaying.toggle()
         } label: {
             Image(systemName: isPlaying ? "pause.fill" : "play.fill")
                 .font(.body.weight(.bold))
@@ -125,199 +133,160 @@ struct StickerPreviewSheet: View {
         }
         .buttonStyle(.glass)
         .accessibilityLabel(isPlaying ? "Pause" : "Play")
-        .accessibilityHint("Stops or restarts the animated preview")
+        .accessibilityHint("Stops or restarts the animation")
+        .accessibilityIdentifier("preview.playPause")
     }
 
-    /// Animated stickers show the transport while it's revealed or while paused.
-    private var showPlayPause: Bool {
-        item.kind == .animated && (controlsVisible || !isPlaying)
-    }
-
-    // MARK: - Transport visibility
-
-    private func revealControls() {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-            controlsVisible = true
-        }
-        scheduleAutoHide()
-    }
-
-    /// Fades the transport out after ~2 s — but never while paused.
-    private func scheduleAutoHide() {
-        hideTask?.cancel()
-        guard isPlaying else { return }
-        hideTask = Task {
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled else { return }
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.25)) {
-                controlsVisible = false
-            }
-        }
-    }
-
-    private func toggleControls() {
-        guard item.kind == .animated else { return }
-        if controlsVisible {
-            hideTask?.cancel()
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                controlsVisible = false
-            }
-        } else {
-            revealControls()
-        }
-    }
-
-    private func togglePlayback() {
-        isPlaying.toggle()
-        if isPlaying {
-            scheduleAutoHide()
-        } else {
-            // Paused → keep the transport visible.
-            hideTask?.cancel()
-            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                controlsVisible = true
-            }
-        }
-    }
+    // MARK: - Details
 
     private var details: some View {
-        VStack(spacing: DS.Space.xs) {
-            Text(item.kind == .animated ? "Animated sticker" : "Sticker")
-                .font(DS.TextRole.cardTitle)
+        VStack(alignment: .leading, spacing: DS.Space.sm) {
+            detailRow(
+                isAnimated ? "Animated sticker" : "Static sticker",
+                symbol: isAnimated ? "play.rectangle" : "photo"
+            )
+
+            detailRow(sizeText, symbol: "internaldrive", monospaced: true)
+
+            if isOverLimit {
+                Label(
+                    "Over the size limit. Re-edit to shrink it.",
+                    systemImage: "exclamationmark.triangle.fill"
+                )
+                .font(DS.TextRole.supporting)
+                .foregroundStyle(.orange)
+                .accessibilityIdentifier("preview.overLimit")
+            }
 
             if isCover {
-                Label("Cover", systemImage: "star.fill")
-                    .font(DS.TextRole.caption.weight(.semibold))
-                    .foregroundStyle(DS.ColorRole.accent)
+                detailRow("This is the pack icon", symbol: "star.fill")
             }
 
             if !item.emojis.isEmpty {
-                Text(item.emojis.joined(separator: " "))
-                    .font(.title3)
+                detailRow(item.emojis.joined(separator: " "), symbol: "face.smiling")
                     .accessibilityLabel("Emojis \(item.emojis.joined(separator: " "))")
             }
         }
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+
+    private var sizeText: String {
+        let kilobytes = max(1, Int((Double(item.stickerData.count) / 1024).rounded()))
+        return "\(kilobytes) KB of \(byteLimit / 1024) KB"
+    }
+
+    private func detailRow(_ text: String, symbol: String, monospaced: Bool = false) -> some View {
+        Label {
+            if monospaced {
+                Text(text).monospacedDigit()
+            } else {
+                Text(text)
+            }
+        } icon: {
+            Image(systemName: symbol)
+                .foregroundStyle(.secondary)
+        }
+        .font(DS.TextRole.supporting)
     }
 
     // MARK: - Actions
 
-    private var actions: some View {
-        HStack(spacing: DS.Space.sm) {
-            if let onEdit {
-                actionButton(
-                    "Edit",
-                    symbol: "pencil",
-                    enabled: item.source != nil,
-                    action: onEdit
-                )
+    /// One row of labelled actions. At accessibility sizes the row would clip,
+    /// so it collapses into a single "Actions" menu.
+    @ViewBuilder
+    private var actionRow: some View {
+        if typeSize.isAccessibilitySize {
+            Menu {
+                actionItems
+            } label: {
+                Label("Actions", systemImage: "ellipsis.circle")
+                    .frame(maxWidth: .infinity, minHeight: DS.minTapTarget)
             }
-
-            if let onEmojis {
-                actionButton(
-                    "Emojis",
-                    symbol: "face.smiling",
-                    enabled: true,
-                    action: onEmojis
-                )
-            }
-
-            if let onSetCover {
-                actionButton(
-                    "Set as Cover",
-                    symbol: "star",
-                    enabled: !isCover,
-                    action: onSetCover
-                )
-            }
-
-            if let onDuplicate {
-                actionButton(
-                    "Duplicate",
-                    symbol: "plus.square.on.square",
-                    enabled: canDuplicate,
-                    action: onDuplicate
-                )
-            }
-
-            if let onDelete {
-                actionButton(
-                    "Delete",
-                    symbol: "trash",
-                    enabled: true,
-                    destructive: true,
-                    action: onDelete
-                )
+            .buttonStyle(.glass)
+            .controlSize(.large)
+            .accessibilityIdentifier("preview.actions")
+        } else {
+            HStack(spacing: DS.Space.sm) {
+                if let onEdit {
+                    actionButton("Edit", symbol: "pencil", id: "edit", enabled: item.source != nil, action: onEdit)
+                }
+                if let onEmojis {
+                    actionButton("Emojis", symbol: "face.smiling", id: "emojis", action: onEmojis)
+                }
+                if let onSetCover {
+                    actionButton("Cover", symbol: "star", id: "cover", enabled: !isCover, action: onSetCover)
+                }
+                if let onDuplicate {
+                    actionButton("Duplicate", symbol: "plus.square.on.square", id: "duplicate", enabled: canDuplicate, action: onDuplicate)
+                }
+                if let onDelete {
+                    actionButton("Delete", symbol: "trash", id: "delete", destructive: true, action: onDelete)
+                }
             }
         }
-        .padding(.horizontal, DS.Space.lg)
-        .padding(.vertical, DS.Space.md)
+    }
+
+    @ViewBuilder
+    private var actionItems: some View {
+        if let onEdit {
+            Button("Edit", systemImage: "pencil") { run(onEdit) }
+                .disabled(item.source == nil)
+        }
+        if let onEmojis {
+            Button("Emojis", systemImage: "face.smiling") { run(onEmojis) }
+        }
+        if let onSetCover {
+            Button("Set Cover", systemImage: "star") { run(onSetCover) }
+                .disabled(isCover)
+        }
+        if let onDuplicate {
+            Button("Duplicate", systemImage: "plus.square.on.square") { run(onDuplicate) }
+                .disabled(!canDuplicate)
+        }
+        if let onDelete {
+            Button("Delete", systemImage: "trash", role: .destructive) { run(onDelete) }
+        }
     }
 
     private func actionButton(
         _ title: String,
         symbol: String,
-        enabled: Bool,
+        id: String,
+        enabled: Bool = true,
         destructive: Bool = false,
         action: @escaping () -> Void
     ) -> some View {
         Button(role: destructive ? .destructive : nil) {
-            action()
-            dismiss()
+            run(action)
         } label: {
-            Image(systemName: symbol)
-                .font(.title3)
-                .frame(maxWidth: .infinity, minHeight: 48)
-                .contentShape(Rectangle())
+            VStack(spacing: DS.Space.xs) {
+                Image(systemName: symbol)
+                    .font(.title3)
+                Text(title)
+                    .font(DS.TextRole.caption)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .frame(maxWidth: .infinity, minHeight: 52)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.glass)
-        .tint(destructive ? .red : nil)
         .disabled(!enabled)
         .accessibilityLabel(title)
+        .accessibilityIdentifier("preview.action.\(id)")
+    }
+
+    private func run(_ action: () -> Void) {
+        action()
+        dismiss()
     }
 }
 
-/// Opaque checkerboard so transparency in the sticker is visible.
-/// Content layer — never glass.
-private struct CheckerboardBackground: View {
-    private let cell: CGFloat = 16
-
-    var body: some View {
-        Canvas { context, size in
-            let light = Color(uiColor: .systemBackground)
-            let dark = Color(uiColor: .systemGray5)
-            let columns = max(1, Int(ceil(size.width / cell)))
-            let rows = max(1, Int(ceil(size.height / cell)))
-
-            for row in 0..<rows {
-                for column in 0..<columns {
-                    let rect = CGRect(
-                        x: CGFloat(column) * cell,
-                        y: CGFloat(row) * cell,
-                        width: cell,
-                        height: cell
-                    )
-                    let color = (row + column).isMultiple(of: 2) ? light : dark
-                    context.fill(Path(rect), with: .color(color))
-                }
-            }
-        }
-    }
-}
-
-/// Plays an animated WebP with SDWebImage's animated image view. The image is
-/// decoded explicitly through `SDImageWebPCoder` (libwebp), which composites
-/// delta/dispose frames correctly — the ImageIO WebP coder (`SDImageAWebPCoder`)
-/// and `SDAnimatedImage(data:)` can silently yield a still, leaving a frozen
-/// preview. Falls back to a still only if decoding truly fails.
+/// Plays a decoded animated image with SDWebImage's animated image view. The
+/// image comes from `StickerFactory.previewImage`, so no decoding happens here.
 private struct AnimatedStickerView: UIViewRepresentable {
-    let data: Data
-    let fallback: UIImage?
+    let image: UIImage
     @Binding var isPlaying: Bool
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
 
     func makeUIView(context: Context) -> SDAnimatedImageView {
         let view = PlaybackAnimatedImageView(frame: .zero)
@@ -326,27 +295,29 @@ private struct AnimatedStickerView: UIViewRepresentable {
         view.isUserInteractionEnabled = false
         view.autoPlayAnimatedImage = false   // playback is driven by `isPlaying`
         view.resetFrameIndexWhenStopped = true
-        context.coordinator.data = data
-        view.image = SDImageWebPCoder.shared.decodedImage(with: data, options: nil) ?? fallback
+        view.image = image
+        context.coordinator.image = image
         context.coordinator.apply(isPlaying: isPlaying, to: view)
         return view
     }
 
     func updateUIView(_ uiView: SDAnimatedImageView, context: Context) {
-        if context.coordinator.data != data {
-            context.coordinator.data = data
-            uiView.image = SDImageWebPCoder.shared.decodedImage(with: data, options: nil) ?? fallback
+        if context.coordinator.image !== image {
+            context.coordinator.image = image
+            uiView.image = image
         }
         context.coordinator.apply(isPlaying: isPlaying, to: uiView)
     }
 
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
     final class Coordinator {
-        var data: Data?
+        var image: UIImage?
 
         /// One place that maps the SwiftUI toggle onto the animated view, so
-        /// `makeUIView` and `updateUIView` can't disagree — previously
-        /// `makeUIView` always started the animation, which is why pausing
-        /// appeared to do nothing.
+        /// `makeUIView` and `updateUIView` can't disagree.
         func apply(isPlaying: Bool, to view: SDAnimatedImageView) {
             (view as? PlaybackAnimatedImageView)?.wantsPlayback = isPlaying
             view.playbackRate = isPlaying ? 1 : 0
@@ -359,7 +330,7 @@ private struct AnimatedStickerView: UIViewRepresentable {
     }
 }
 
-/// Starts/stops its display link with the desired playback state, so the
+/// Starts or stops its display link with the desired playback state, so the
 /// animation reliably begins on screen and honors pause.
 private final class PlaybackAnimatedImageView: SDAnimatedImageView {
     var wantsPlayback = true
@@ -385,31 +356,29 @@ private func previewAnimatedStickerItem() -> StickerItem {
     StickerItem(kind: .animated, emojis: ["😺"], stickerData: Data(), previewData: Data())
 }
 
-#Preview("Animated transport") {
-    StickerPreviewSheet(item: previewAnimatedStickerItem())
+#Preview("Read only") {
+    StickerPreviewSheet(item: previewStickerItem())
 }
 
-#Preview("Light") {
-    StickerPreviewSheet(item: previewStickerItem())
+#Preview("Animated with actions") {
+    StickerPreviewSheet(
+        item: previewAnimatedStickerItem(),
+        isCover: true,
+        canDuplicate: true,
+        onEdit: {},
+        onEmojis: {},
+        onSetCover: {},
+        onDuplicate: {},
+        onDelete: {}
+    )
 }
 
 #Preview("Dark") {
-    StickerPreviewSheet(item: previewStickerItem())
+    StickerPreviewSheet(item: previewStickerItem(), onEmojis: {}, onDelete: {})
         .preferredColorScheme(.dark)
 }
 
 #Preview("Largest Dynamic Type") {
-    StickerPreviewSheet(item: previewStickerItem())
+    StickerPreviewSheet(item: previewStickerItem(), onEmojis: {}, onDelete: {})
         .dynamicTypeSize(.accessibility5)
 }
-
-#Preview("Small iPhone (SE)") {
-    StickerPreviewSheet(item: previewStickerItem())
-        .frame(width: 375, height: 667)
-}
-
-#Preview("Large iPhone (Pro Max)") {
-    StickerPreviewSheet(item: previewStickerItem())
-        .frame(width: 430, height: 932)
-}
-

@@ -1,93 +1,121 @@
 import SwiftUI
 import UIKit
 
-/// A numbered slot in the pack editor grid. Content layer — opaque, never glass.
-/// A `nil` item renders a dashed "add" placeholder instead.
-struct StickerCell<MenuContent: View>: View {
-    let item: StickerItem?
-    let index: Int
-    let isCover: Bool
-    let onAdd: (() -> Void)?
-    let onTap: (() -> Void)?
-    let menu: MenuContent
+/// Decodes a sticker payload off the main actor through the cached
+/// `StickerFactory.previewImage(from:)` and shows it fitted. Shows a neutral
+/// symbol until the image is ready (or when the data can't be decoded).
+struct StickerThumbnail: View {
+    let id: UUID
+    let data: Data
+    var maxPixelSize: CGFloat = 256
 
-    init(
-        item: StickerItem?,
-        index: Int,
-        isCover: Bool,
-        onAdd: (() -> Void)? = nil,
-        onTap: (() -> Void)? = nil,
-        @ViewBuilder menu: () -> MenuContent
-    ) {
-        self.item = item
-        self.index = index
-        self.isCover = isCover
-        self.onAdd = onAdd
-        self.onTap = onTap
-        self.menu = menu()
+    @State private var image: UIImage?
+
+    private struct Key: Hashable {
+        let id: UUID
+        let size: Int
+        let pixels: Int
     }
 
     var body: some View {
-        if let item {
-            filledTile(item)
-                .contextMenu { menu }
-        } else {
-            placeholderTile
+        ZStack {
+            if let image {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "photo")
+                    .font(.title3)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+        }
+        .task(id: Key(id: id, size: data.count, pixels: Int(maxPixelSize))) {
+            let decoded = await StickerFactory.previewImage(from: data, maxPixelSize: maxPixelSize)
+            image = decoded
         }
     }
+}
 
-    // MARK: - Filled tile
+/// The actions one sticker tile offers. Shared by the context menu and the
+/// VoiceOver actions so both always list the same things.
+struct StickerCellActions {
+    var open: () -> Void
+    var edit: (() -> Void)?
+    var emojis: () -> Void
+    var addSound: (() -> Void)?
+    var moveEarlier: (() -> Void)?
+    var moveLater: (() -> Void)?
+    var setCover: (() -> Void)?
+    var duplicate: (() -> Void)?
+    var delete: () -> Void
+    var soundTitle: String = "Add Sound"
+}
 
-    private func filledTile(_ item: StickerItem) -> some View {
+/// A numbered tile in the pack grid. Content layer: opaque, never glass. The
+/// whole tile is one real `Button` (opens the preview); long-press shows the
+/// context menu and VoiceOver gets the same actions by name.
+struct StickerCell: View {
+    let item: StickerItem
+    let index: Int
+    let total: Int
+    let isCover: Bool
+    let actions: StickerCellActions
+
+    private var shape: RoundedRectangle {
         RoundedRectangle(cornerRadius: DS.Radius.tile, style: .continuous)
-            .fill(DS.ColorRole.contentSurface)
-            .aspectRatio(1, contentMode: .fit)
-            .overlay { preview(for: item) }
-            .overlay(alignment: .topLeading) { numberBadge }
-            .overlay(alignment: .topTrailing) { trailingBadges(for: item) }
-            .overlay(alignment: .bottomLeading) { emojiBadge(for: item) }
-            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.tile, style: .continuous))
-            .onTapGesture { onTap?() }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(accessibilityLabel(for: item))
-            .accessibilityHint("Opens a large preview")
-            .accessibilityAddTraits([.isImage, .isButton])
     }
 
-    @ViewBuilder
-    private func preview(for item: StickerItem) -> some View {
-        if let image = UIImage(data: item.previewData) {
-            Image(uiImage: image)
-                .resizable()
-                .scaledToFit()
-                .padding(DS.Space.sm)
-        } else {
-            Image(systemName: "photo")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
+    var body: some View {
+        Button(action: actions.open) {
+            shape
+                .fill(DS.ColorRole.contentSurface)
+                .aspectRatio(1, contentMode: .fit)
+                .overlay { CheckerboardView(cell: 8) }
+                .overlay {
+                    StickerThumbnail(id: item.id, data: item.previewData)
+                        .padding(DS.Space.sm)
+                }
+                .overlay(alignment: .topLeading) { numberBadge }
+                .overlay(alignment: .topTrailing) { trailingBadges }
+                .overlay(alignment: .bottomLeading) { emojiBadge }
+                .clipShape(shape)
+                .contentShape(shape)
         }
+        .buttonStyle(.plain)
+        .contextMenu { menuItems }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityHint("Opens a large preview")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityActions { actionButtons(includeMoves: true) }
+        .accessibilityIdentifier("pack.tile.\(index)")
     }
+
+    // MARK: - Badges
 
     private var numberBadge: some View {
         Text("\(index + 1)")
-            .font(DS.TextRole.badge)
+            .font(DS.TextRole.caption.monospacedDigit())
             .foregroundStyle(.white)
-            .padding(5)
-            .background(DS.ColorRole.mediaScrim, in: Circle())
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(DS.ColorRole.mediaScrim, in: Capsule())
+            .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
             .padding(DS.Space.sm)
             .accessibilityHidden(true)
     }
 
-    private func trailingBadges(for item: StickerItem) -> some View {
+    private var trailingBadges: some View {
         VStack(alignment: .trailing, spacing: DS.Space.xs) {
             if isCover {
-                Label("Cover", systemImage: "star.fill")
+                Text("Cover")
                     .font(DS.TextRole.caption.weight(.semibold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
                     .background(DS.ColorRole.accent, in: Capsule())
+                    .accessibilityIdentifier("pack.coverBadge")
             }
 
             if item.kind == .animated {
@@ -98,54 +126,70 @@ struct StickerCell<MenuContent: View>: View {
                     .background(DS.ColorRole.mediaScrim, in: Circle())
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
         .padding(DS.Space.sm)
         .accessibilityHidden(true)
     }
 
     @ViewBuilder
-    private func emojiBadge(for item: StickerItem) -> some View {
+    private var emojiBadge: some View {
         if !item.emojis.isEmpty {
             Text(item.emojis.prefix(Limits.maxEmojisPerSticker).joined())
                 .font(DS.TextRole.caption)
                 .padding(.horizontal, 6)
                 .padding(.vertical, 2)
                 .background(DS.ColorRole.contentSurfaceRaised.opacity(0.9), in: Capsule())
+                .dynamicTypeSize(...DynamicTypeSize.xxxLarge)
                 .padding(DS.Space.sm)
                 .accessibilityHidden(true)
         }
     }
 
-    // MARK: - Placeholder tile
+    // MARK: - Actions
 
-    private var placeholderTile: some View {
-        Button {
-            onAdd?()
-        } label: {
-            RoundedRectangle(cornerRadius: DS.Radius.tile, style: .continuous)
-                .fill(DS.ColorRole.contentSurface.opacity(0.35))
-                .aspectRatio(1, contentMode: .fit)
-                .overlay {
-                    RoundedRectangle(cornerRadius: DS.Radius.tile, style: .continuous)
-                        .strokeBorder(
-                            DS.ColorRole.accent.opacity(0.7),
-                            style: StrokeStyle(lineWidth: 2, dash: [6, 4])
-                        )
-                }
-                .overlay {
-                    Image(systemName: "plus")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(DS.ColorRole.accent)
-                }
-                .frame(minWidth: DS.minTapTarget, minHeight: DS.minTapTarget)
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel("Add sticker")
-        .accessibilityHint("Adds a new sticker to this pack")
+    @ViewBuilder
+    private var menuItems: some View {
+        actionButtons(includeMoves: false)
     }
 
-    private func accessibilityLabel(for item: StickerItem) -> String {
-        var parts = ["Sticker \(index + 1)", item.kind == .animated ? "animated" : "static"]
-        if isCover { parts.append("cover") }
+    @ViewBuilder
+    private func actionButtons(includeMoves: Bool) -> some View {
+        if let edit = actions.edit {
+            Button("Edit", systemImage: "pencil", action: edit)
+        }
+
+        Button("Emojis", systemImage: "face.smiling", action: actions.emojis)
+
+        if let addSound = actions.addSound {
+            Button(actions.soundTitle, systemImage: "speaker.wave.2", action: addSound)
+        }
+
+        if includeMoves {
+            if let moveEarlier = actions.moveEarlier {
+                Button("Move Earlier", systemImage: "arrow.left", action: moveEarlier)
+            }
+            if let moveLater = actions.moveLater {
+                Button("Move Later", systemImage: "arrow.right", action: moveLater)
+            }
+        }
+
+        if let setCover = actions.setCover {
+            Button("Set Cover", systemImage: "star", action: setCover)
+        }
+
+        if let duplicate = actions.duplicate {
+            Button("Duplicate", systemImage: "plus.square.on.square", action: duplicate)
+        }
+
+        Button("Delete", systemImage: "trash", role: .destructive, action: actions.delete)
+    }
+
+    private var accessibilityLabel: String {
+        var parts = [
+            "Sticker \(index + 1) of \(total)",
+            item.kind == .animated ? "animated" : "static"
+        ]
+        if isCover { parts.append("pack icon") }
         if !item.emojis.isEmpty {
             parts.append("emojis \(item.emojis.joined(separator: " "))")
         }
@@ -159,45 +203,36 @@ private func previewAnimatedItem() -> StickerItem {
     StickerItem(kind: .animated, emojis: ["😺"], stickerData: Data(), previewData: Data())
 }
 
+private func previewActions() -> StickerCellActions {
+    StickerCellActions(
+        open: {},
+        edit: {},
+        emojis: {},
+        addSound: {},
+        moveEarlier: nil,
+        moveLater: {},
+        setCover: nil,
+        duplicate: {},
+        delete: {}
+    )
+}
+
 #Preview("Light") {
-    HStack {
-        StickerCell(item: previewAnimatedItem(), index: 0, isCover: true) { Button("Edit") {} }
-        StickerCell(item: nil, index: 1, isCover: false, onAdd: {}) { EmptyView() }
-    }
-    .frame(width: 240)
-    .padding()
+    StickerCell(item: previewAnimatedItem(), index: 0, total: 3, isCover: true, actions: previewActions())
+        .frame(width: 140)
+        .padding()
 }
 
 #Preview("Dark") {
-    HStack {
-        StickerCell(item: previewAnimatedItem(), index: 0, isCover: true) { Button("Edit") {} }
-        StickerCell(item: nil, index: 1, isCover: false, onAdd: {}) { EmptyView() }
-    }
-    .frame(width: 240)
-    .padding()
-    .preferredColorScheme(.dark)
+    StickerCell(item: previewAnimatedItem(), index: 0, total: 3, isCover: true, actions: previewActions())
+        .frame(width: 140)
+        .padding()
+        .preferredColorScheme(.dark)
 }
 
 #Preview("Largest Dynamic Type") {
-    HStack {
-        StickerCell(item: previewAnimatedItem(), index: 0, isCover: true) { Button("Edit") {} }
-        StickerCell(item: nil, index: 1, isCover: false, onAdd: {}) { EmptyView() }
-    }
-    .frame(width: 240)
-    .padding()
-    .dynamicTypeSize(.accessibility5)
-}
-
-#Preview("Small iPhone (SE)") {
-    StickerCell(item: previewAnimatedItem(), index: 0, isCover: true) { Button("Edit") {} }
-        .frame(width: 160)
+    StickerCell(item: previewAnimatedItem(), index: 1, total: 3, isCover: false, actions: previewActions())
+        .frame(width: 140)
         .padding()
-        .frame(width: 375, height: 667)
-}
-
-#Preview("Large iPhone (Pro Max)") {
-    StickerCell(item: previewAnimatedItem(), index: 0, isCover: true) { Button("Edit") {} }
-        .frame(width: 200)
-        .padding()
-        .frame(width: 430, height: 932)
+        .dynamicTypeSize(.accessibility5)
 }

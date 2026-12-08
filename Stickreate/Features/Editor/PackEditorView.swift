@@ -1,142 +1,150 @@
 import SwiftUI
+import UIKit
+import UniformTypeIdentifiers
 
-/// Editor for one pack. A numbered slot grid with per-tile menus, drag to
-/// reorder, and edit/emoji/cover/duplicate/delete actions. The grid is content
-/// layer; the single prominent action is the empty state's "Add Sticker" (or the
-/// export action once the pack is exportable).
+/// Pack detail. Rename the pack, see how full it is, arrange and edit stickers,
+/// and add the pack to WhatsApp from a bottom bar that is always present: the
+/// prominent button when the pack is ready, otherwise the reason and an
+/// "Add Stickers" menu.
+///
+/// One sheet at a time: preview, emojis, folder, export and share share a single
+/// presentation slot, and anything that must open after a sheet (an editor, a
+/// delete confirmation) waits for that sheet to close.
 struct PackEditorView: View {
     let store: PackStore
     let packID: UUID
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openCreateTab) private var openCreateTab
 
-    @State private var showingAdd = false
-    @State private var showingExport = false
+    @ScaledMetric(relativeTo: .body) private var tileMinimum: CGFloat = 96
+
+    @State private var sheet: ActiveSheet?
+    @State private var cover: Cover?
+    @State private var pending: Pending?
     @State private var activeAlert: ActiveAlert?
+    @State private var showingFileImporter = false
+
     @State private var draftName = ""
-
-    @State private var editTask: EditTask?
-    @State private var droppedSource: DroppedSource?
-    @State private var emojiTarget: StickerItem?
-    @State private var previewItem: StickerItem?
-    @State private var pendingPreviewAction: PreviewAction?
-
-    @State private var showingFolder = false
-    @State private var shareItem: ShareItem?
+    @FocusState private var nameFocused: Bool
 
     @State private var selectionPulse = 0
     @State private var impactPulse = 0
     @State private var errorPulse = 0
+    @State private var warningPulse = 0
 
-    /// Deferred so it can run after the large preview sheet closes.
-    private enum PreviewAction {
+    // MARK: - Routing types
+
+    private enum ActiveSheet: Identifiable {
+        case preview(UUID)
+        case emojis(UUID)
+        case folder
+        case export
+        case share(URL)
+
+        var id: String {
+            switch self {
+            case .preview(let id): "preview-\(id.uuidString)"
+            case .emojis(let id): "emojis-\(id.uuidString)"
+            case .folder: "folder"
+            case .export: "export"
+            case .share: "share"
+            }
+        }
+    }
+
+    /// Full-screen work: editors, the sound editor and the camera.
+    private enum Cover: Identifiable {
         case edit(StickerItem)
-        case emojis(StickerItem)
-        case delete(StickerItem)
+        case sound(StickerItem)
+        case new(DroppedSource)
+        case camera
+
+        var id: String {
+            switch self {
+            case .edit(let item): "edit-\(item.id.uuidString)"
+            case .sound(let item): "sound-\(item.id.uuidString)"
+            case .new(let dropped): "new-\(dropped.id.uuidString)"
+            case .camera: "camera"
+            }
+        }
     }
 
-    private struct ShareItem: Identifiable {
-        let id = UUID()
-        let url: URL
-    }
-
-    /// A just-dropped source waiting for its editor sheet.
+    /// A just-dropped source waiting for its editor.
     private struct DroppedSource: Identifiable {
         let id = UUID()
         let source: StickerSource
     }
 
-    /// One alert channel so rename, delete, and errors can never fight over
+    /// Work deferred until the current sheet has closed.
+    private enum Pending {
+        case edit(UUID)
+        case emojis(UUID)
+        case delete(UUID)
+    }
+
+    /// One alert channel so rename, delete and errors never fight over
     /// presentation and always anchor to the screen.
     private enum ActiveAlert {
-        case rename
         case error(String)
         case deletePack
-        case deleteSticker(StickerItem)
+        case deleteSticker(UUID)
     }
 
-    private enum EditTask: Identifiable {
-        case staticSticker(StickerItem)
-        case animatedSticker(StickerItem)
-
-        var id: UUID {
-            switch self {
-            case .staticSticker(let item), .animatedSticker(let item): item.id
-            }
-        }
-    }
-
-    private let columns = [GridItem(.adaptive(minimum: 104), spacing: DS.Space.md)]
+    // MARK: - Derived
 
     private var pack: StickerPack? { store.pack(with: packID) }
 
-    private var canExport: Bool {
-        // A mixed pack has no kind WhatsApp can import in one go, so it can't
-        // export until the user removes the extra kind.
-        guard let pack, !pack.isMixed else { return false }
-        return pack.stickers.count >= Limits.minStickers
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: tileMinimum), spacing: DS.Space.md)]
     }
+
+    private var cameraAvailable: Bool {
+        UIImagePickerController.isSourceTypeAvailable(.camera)
+    }
+
+    // MARK: - Body
 
     var body: some View {
         content
-            .stickerDrop { sources in
-                handleDrop(sources)
-            } onError: { message in
-                presentDropError(message)
-            }
+            .background(Color(uiColor: .systemGroupedBackground))
             .navigationTitle(pack?.name ?? "Pack")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
-            .sheet(isPresented: $showingAdd) {
-                AddStickerSheet(store: store, packID: packID)
+            .stickerDrop { sources in
+                handleDrop(sources)
+            } onError: { message in
+                presentError(message)
             }
-            .sheet(isPresented: $showingExport) {
-                ExportSheet(store: store, packID: packID)
+            .sheet(item: $sheet, onDismiss: runPending) { active in
+                sheetContent(for: active)
             }
-            .sheet(item: $droppedSource) { dropped in
-                droppedEditor(for: dropped.source)
+            .fullScreenCover(item: $cover) { active in
+                coverContent(for: active)
             }
-            .sheet(item: $editTask) { task in
-                editSheet(for: task)
-            }
-            .sheet(item: $emojiTarget) { item in
-                EmojiPickerSheet(initialEmojis: item.emojis) { emojis in
-                    store.setEmojis(emojis, for: item.id, in: packID)
-                }
-            }
-            .sheet(item: $previewItem, onDismiss: runPreviewAction) { item in
-                StickerPreviewSheet(
-                    item: item,
-                    isCover: pack?.stickers.first?.id == item.id,
-                    canDuplicate: (pack?.stickers.count ?? 0) < Limits.maxStickers,
-                    onEdit: { pendingPreviewAction = .edit(item) },
-                    onEmojis: { pendingPreviewAction = .emojis(item) },
-                    onSetCover: { setCover(item) },
-                    onDuplicate: { duplicate(item) },
-                    onDelete: { pendingPreviewAction = .delete(item) }
-                )
-            }
-            .sheet(isPresented: $showingFolder) {
-                FolderPickerSheet(
-                    currentFolder: pack?.folder,
-                    folders: store.folders
-                ) { folder in
-                    store.setFolder(folder, for: packID)
-                }
-            }
-            .sheet(item: $shareItem) { item in
-                ActivityView(url: item.url) {
-                    shareItem = nil
-                }
+            .fileImporter(
+                isPresented: $showingFileImporter,
+                allowedContentTypes: [.image, .movie],
+                allowsMultipleSelection: true
+            ) { result in
+                handleImported(result)
             }
             .alert(alertTitle, isPresented: alertIsPresented) {
                 alertActions
             } message: {
                 alertMessage
             }
+            .onAppear { draftName = pack?.name ?? "" }
+            .onChange(of: pack?.name) { _, newName in
+                if !nameFocused { draftName = newName ?? draftName }
+            }
+            .onChange(of: nameFocused) { _, focused in
+                if !focused { commitName() }
+            }
             .haptic(.selection, trigger: selectionPulse)
             .haptic(.impact, trigger: impactPulse)
             .haptic(.error, trigger: errorPulse)
+            .haptic(.warning, trigger: warningPulse)
     }
 
     // MARK: - Content
@@ -144,225 +152,574 @@ struct PackEditorView: View {
     @ViewBuilder
     private var content: some View {
         if let pack {
-            if pack.stickers.isEmpty {
-                emptyState
-            } else {
-                grid(for: pack)
+            ScrollView {
+                VStack(alignment: .leading, spacing: DS.Space.xl) {
+                    header(for: pack)
+
+                    if pack.stickers.isEmpty {
+                        EmptyState(
+                            symbol: "photo.badge.plus",
+                            title: "No Stickers Yet",
+                            message: "Add at least \(Limits.minStickers) stickers to make this pack ready for WhatsApp."
+                        )
+                        .frame(height: 280)
+                        .accessibilityIdentifier("pack.emptyState")
+                    } else {
+                        grid(for: pack)
+                    }
+                }
+                .padding(.horizontal, DS.Space.lg)
+                .padding(.vertical, DS.Space.md)
+            }
+            .scrollDismissesKeyboard(.interactively)
+            .safeAreaBar(edge: .bottom) {
+                bottomBar(for: pack)
+                    .padding(.horizontal, DS.Space.lg)
+                    .padding(.vertical, DS.Space.sm)
             }
         } else {
-            // The pack was removed (e.g. deleted from the library). Show a
-            // recoverable state for the single frame before popping.
             EmptyState(
                 symbol: "questionmark.folder",
                 title: "Pack Not Found",
                 message: "This pack was removed."
             ) {
-                Button("Back") { dismiss() }
+                Button("Back to Packs") { dismiss() }
                     .buttonStyle(.glassProminent)
+                    .accessibilityIdentifier("pack.notFound.back")
             }
-            .onAppear { dismiss() }
+            .accessibilityIdentifier("pack.notFound")
         }
     }
 
-    private var emptyState: some View {
-        EmptyState(
-            symbol: "photo.badge.plus",
-            title: "No Stickers Yet",
-            message: "Add at least \(Limits.minStickers) stickers to make this pack WhatsApp-ready."
-        ) {
-            Button("Add Sticker", systemImage: "plus") {
-                showingAdd = true
-            }
-            .buttonStyle(.glassProminent)
-        }
-    }
-
-    private func grid(for pack: StickerPack) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: DS.Space.lg) {
-                header(for: pack)
-
-                exportHintRow(for: pack)
-
-                LazyVGrid(columns: columns, spacing: DS.Space.md) {
-                    ForEach(pack.stickers) { item in
-                        let index = pack.stickers.firstIndex(of: item) ?? 0
-
-                        StickerCell(
-                            item: item,
-                            index: index,
-                            isCover: index == 0,
-                            onAdd: nil,
-                            onTap: { previewItem = item }
-                        ) {
-                            tileMenu(for: item, isCover: index == 0)
-                        }
-                        .draggable(item.id.uuidString)
-                        .dropDestination(for: String.self) { payloads, _ in
-                            reorder(payloads: payloads, onto: item)
-                        }
-                    }
-
-                    if pack.stickers.count < Limits.maxStickers {
-                        StickerCell(
-                            item: nil,
-                            index: pack.stickers.count,
-                            isCover: false,
-                            onAdd: { showingAdd = true }
-                        ) {
-                            EmptyView()
-                        }
-                    }
-                }
-
-                footer(for: pack)
-            }
-            .padding(DS.Space.lg)
-        }
-    }
+    // MARK: - Header
 
     private func header(for pack: StickerPack) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.sm) {
-            HStack(spacing: DS.Space.sm) {
-                Label(kindLabel(for: pack), systemImage: kindSymbol(for: pack))
-                Spacer()
-                Text("\(pack.stickers.count) of \(Limits.maxStickers)")
-            }
-            .accessibilityElement(children: .combine)
+        VStack(alignment: .leading, spacing: DS.Space.md) {
+            TextField("Pack name", text: $draftName)
+                .font(.title2.weight(.semibold))
+                .fontDesign(.rounded)
+                .focused($nameFocused)
+                .submitLabel(.done)
+                .onSubmit { commitName() }
+                .frame(minHeight: DS.minTapTarget)
+                .accessibilityLabel("Pack name")
+                .accessibilityIdentifier("pack.nameField")
 
-            // Readiness toward WhatsApp's minimum, so the area above a short
-            // grid carries real information instead of a void.
-            if needsMoreStickers(pack) {
-                ProgressView(
-                    value: Double(min(pack.stickers.count, Limits.minStickers)),
-                    total: Double(Limits.minStickers)
-                )
-                .progressViewStyle(.linear)
-                .accessibilityLabel("Progress to WhatsApp-ready")
-                .accessibilityValue(
-                    "\(min(pack.stickers.count, Limits.minStickers)) of \(Limits.minStickers) stickers"
-                )
+            statusRow(for: pack)
+
+            capacity(for: pack)
+
+            if !pack.stickers.isEmpty {
+                Label("The first sticker is the pack icon.", systemImage: "info.circle")
+                    .font(DS.TextRole.footnote)
+                    .foregroundStyle(.secondary)
+                    .accessibilityIdentifier("pack.coverHint")
             }
+        }
+    }
+
+    private func statusRow(for pack: StickerPack) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: DS.Space.md) { statusItems(for: pack) }
+            VStack(alignment: .leading, spacing: DS.Space.xs) { statusItems(for: pack) }
         }
         .font(DS.TextRole.supporting)
         .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("pack.statusRow")
     }
 
-    /// True when the pack is a single kind but still short of WhatsApp's minimum.
-    private func needsMoreStickers(_ pack: StickerPack) -> Bool {
-        !pack.isMixed && pack.stickers.count < Limits.minStickers
+    @ViewBuilder
+    private func statusItems(for pack: StickerPack) -> some View {
+        Label(kindLabel(for: pack), systemImage: kindSymbol(for: pack))
+
+        if pack.isMixed {
+            Label("Exports as 2 packs", systemImage: "square.split.2x1")
+        } else if pack.isReadyForWhatsApp {
+            Label {
+                Text("Ready for WhatsApp")
+            } icon: {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(DS.ColorRole.accent)
+            }
+        } else {
+            Label(shortfallText(for: pack), systemImage: "exclamationmark.circle")
+        }
+
+        if let folder = pack.folder {
+            Label(folder, systemImage: "folder")
+                .lineLimit(1)
+        }
+    }
+
+    private func capacity(for pack: StickerPack) -> some View {
+        let count = pack.stickers.count
+        let isFull = count >= Limits.maxStickers
+
+        return VStack(alignment: .leading, spacing: DS.Space.xs) {
+            HStack {
+                Text("\(count) of \(Limits.maxStickers)")
+                    .font(DS.TextRole.supporting.weight(.semibold))
+                    .monospacedDigit()
+                Spacer(minLength: DS.Space.sm)
+                if isFull {
+                    Label("Pack is full", systemImage: "exclamationmark.triangle.fill")
+                        .font(DS.TextRole.footnote)
+                        .foregroundStyle(.orange)
+                }
+            }
+
+            ProgressView(value: Double(count), total: Double(Limits.maxStickers))
+                .tint(isFull ? Color.orange : Color.secondary)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Stickers in this pack")
+        .accessibilityValue("\(count) of \(Limits.maxStickers)")
+        .accessibilityIdentifier("pack.capacityBar")
     }
 
     /// Kind from the actual stickers: a sticker's preview is always a still, so
-    /// the cover alone can't tell you whether the pack is animated.
+    /// the cover alone can't say whether the pack is animated.
     private func kindLabel(for pack: StickerPack) -> String {
-        guard !pack.stickers.isEmpty else { return "Empty" }
-        return pack.animatedStickers.count > pack.staticStickers.count ? "Animated" : "Static"
+        if pack.stickers.isEmpty { return "Empty" }
+        if pack.isMixed { return "Mixed" }
+        return pack.kind == .animated ? "Animated" : "Static"
     }
 
     private func kindSymbol(for pack: StickerPack) -> String {
-        guard !pack.stickers.isEmpty else { return "photo" }
-        return pack.animatedStickers.count > pack.staticStickers.count ? "play.rectangle" : "photo"
+        if pack.stickers.isEmpty { return "photo" }
+        if pack.isMixed { return "square.split.2x1" }
+        return pack.kind == .animated ? "play.rectangle" : "photo"
     }
 
-    /// Subtle footer so the screen doesn't end in a void below a short grid.
-    private func footer(for pack: StickerPack) -> some View {
-        VStack(alignment: .leading, spacing: DS.Space.sm) {
-            Label("The first sticker is the pack's cover", systemImage: "star")
+    private func shortfallText(for pack: StickerPack) -> String {
+        let needed = max(1, Limits.minStickers - pack.stickers.count)
+        return needed == 1 ? "Add 1 more to share" : "Add \(needed) more to share"
+    }
 
-            if let folder = pack.folder {
-                Label("Folder: \(folder)", systemImage: "folder")
-            }
+    // MARK: - Grid
 
-            if canExport {
-                Label("Ready to add to WhatsApp", systemImage: "checkmark.seal")
+    private func grid(for pack: StickerPack) -> some View {
+        LazyVGrid(columns: columns, spacing: DS.Space.md) {
+            ForEach(Array(pack.stickers.enumerated()), id: \.element.id) { index, item in
+                StickerCell(
+                    item: item,
+                    index: index,
+                    total: pack.stickers.count,
+                    isCover: index == 0,
+                    actions: actions(for: item, at: index, in: pack)
+                )
+                .draggable(item.id.uuidString)
+                .dropDestination(for: String.self) { payloads, _ in
+                    reorder(payloads: payloads, onto: item)
+                }
             }
         }
-        .font(DS.TextRole.footnote)
-        .foregroundStyle(.secondary)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, DS.Space.xs)
+        .accessibilityIdentifier("pack.grid")
     }
 
-    // MARK: - Export guidance
+    private func actions(for item: StickerItem, at index: Int, in pack: StickerPack) -> StickerCellActions {
+        let id = item.id
 
-    /// Informational line shown while the pack can't be exported yet. The single
-    /// primary "Add to WhatsApp" action lives in the navigation bar.
+        var editAction: (() -> Void)?
+        if item.source != nil { editAction = { edit(id) } }
+
+        var soundAction: (() -> Void)?
+        if item.kind == .animated { soundAction = { addSound(id) } }
+
+        var earlierAction: (() -> Void)?
+        if index > 0 { earlierAction = { move(id, by: -1) } }
+
+        var laterAction: (() -> Void)?
+        if index < pack.stickers.count - 1 { laterAction = { move(id, by: 1) } }
+
+        var coverAction: (() -> Void)?
+        if index > 0 { coverAction = { setCover(id) } }
+
+        var duplicateAction: (() -> Void)?
+        if pack.stickers.count < Limits.maxStickers { duplicateAction = { duplicate(id) } }
+
+        return StickerCellActions(
+            open: { sheet = .preview(id) },
+            edit: editAction,
+            emojis: { sheet = .emojis(id) },
+            addSound: soundAction,
+            moveEarlier: earlierAction,
+            moveLater: laterAction,
+            setCover: coverAction,
+            duplicate: duplicateAction,
+            delete: { activeAlert = .deleteSticker(id) },
+            soundTitle: hasSound(item) ? "Edit Sound" : "Add Sound"
+        )
+    }
+
+    /// Stickers don't carry a sound in the model yet, so every animated sticker
+    /// offers "Add Sound". Flip this once `StickerItem` stores a clip.
+    private func hasSound(_ item: StickerItem) -> Bool { false }
+
+    // MARK: - Bottom bar
+
     @ViewBuilder
-    private func exportHintRow(for pack: StickerPack) -> some View {
-        if !canExport {
-            Label(exportHint(for: pack), systemImage: "info.circle")
+    private func bottomBar(for pack: StickerPack) -> some View {
+        let staticCount = pack.staticStickers.count
+        let animatedCount = pack.animatedStickers.count
+        let minimum = Limits.minStickers
+
+        VStack(spacing: DS.Space.sm) {
+            if pack.isReadyForWhatsApp {
+                Button {
+                    sheet = .export
+                } label: {
+                    Label("Add to WhatsApp", systemImage: "plus.message")
+                        .frame(maxWidth: .infinity, minHeight: DS.minTapTarget)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.extraLarge)
+                .accessibilityIdentifier("pack.addToWhatsApp")
+            } else if pack.isMixed && (staticCount >= minimum || animatedCount >= minimum) {
+                mixedButtons(staticCount: staticCount, animatedCount: animatedCount)
+            } else {
+                reasonRow(for: pack)
+
+                Menu {
+                    addMenuItems
+                } label: {
+                    Label("Add Stickers", systemImage: "plus")
+                        .frame(maxWidth: .infinity, minHeight: DS.minTapTarget)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.extraLarge)
+                .accessibilityIdentifier("pack.addStickers")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func mixedButtons(staticCount: Int, animatedCount: Int) -> some View {
+        let minimum = Limits.minStickers
+        let staticReady = staticCount >= minimum
+        let animatedReady = animatedCount >= minimum
+
+        VStack(spacing: DS.Space.sm) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: DS.Space.sm) {
+                    partButtons(
+                        staticCount: staticCount,
+                        animatedCount: animatedCount,
+                        staticReady: staticReady,
+                        animatedReady: animatedReady
+                    )
+                }
+                VStack(spacing: DS.Space.sm) {
+                    partButtons(
+                        staticCount: staticCount,
+                        animatedCount: animatedCount,
+                        staticReady: staticReady,
+                        animatedReady: animatedReady
+                    )
+                }
+            }
+
+            if !staticReady || !animatedReady {
+                let short = staticReady ? animatedCount : staticCount
+                let kind = staticReady ? "animated" : "static"
+                Text("Add \(max(1, minimum - short)) more \(kind) to share that part.")
+                    .font(DS.TextRole.footnote)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .accessibilityIdentifier("pack.exportReason")
+            }
+
+            Text("WhatsApp can't mix types, so this exports as two packs.")
                 .font(DS.TextRole.footnote)
                 .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .accessibilityLabel(exportHint(for: pack))
+                .multilineTextAlignment(.center)
+                .accessibilityIdentifier("pack.mixedNote")
         }
     }
-
-    private func exportHint(for pack: StickerPack) -> String {
-        if pack.isMixed {
-            return "This pack mixes photos and videos. Remove the extras to export."
-        }
-        let needed = max(0, Limits.minStickers - pack.stickers.count)
-        return needed == 1
-            ? "Add 1 more sticker to export to WhatsApp."
-            : "Add \(needed) more stickers to export to WhatsApp."
-    }
-
-    /// Runs the deferred preview action once the large preview sheet is gone.
-    private func runPreviewAction() {
-        guard let action = pendingPreviewAction else { return }
-        pendingPreviewAction = nil
-
-        switch action {
-        case .edit(let item):
-            edit(item)
-        case .emojis(let item):
-            emojiTarget = item
-        case .delete(let item):
-            activeAlert = .deleteSticker(item)
-        }
-    }
-
-    // MARK: - Tile menu
 
     @ViewBuilder
-    private func tileMenu(for item: StickerItem, isCover: Bool) -> some View {
-        Button("Edit", systemImage: "pencil") {
-            edit(item)
+    private func partButtons(
+        staticCount: Int,
+        animatedCount: Int,
+        staticReady: Bool,
+        animatedReady: Bool
+    ) -> some View {
+        if staticReady {
+            Button {
+                sheet = .export
+            } label: {
+                Text("Add Static Pack (\(staticCount))")
+                    .frame(maxWidth: .infinity, minHeight: DS.minTapTarget)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.extraLarge)
+            .accessibilityIdentifier("pack.addToWhatsApp.static")
         }
-        .disabled(item.source == nil)
-        .accessibilityHint(item.source == nil ? "This sticker has no editable source" : "Opens the editor")
 
-        Button("Emojis…", systemImage: "face.smiling") {
-            emojiTarget = item
-        }
-
-        Button("Set as Cover", systemImage: "star") {
-            setCover(item)
-        }
-        .disabled(isCover)
-
-        Button("Duplicate", systemImage: "plus.square.on.square") {
-            duplicate(item)
-        }
-        .disabled((pack?.stickers.count ?? 0) >= Limits.maxStickers)
-
-        Divider()
-
-        Button("Delete", systemImage: "trash", role: .destructive) {
-            activeAlert = .deleteSticker(item)
+        if animatedReady {
+            if staticReady {
+                Button {
+                    sheet = .export
+                } label: {
+                    Text("Add Animated Pack (\(animatedCount))")
+                        .frame(maxWidth: .infinity, minHeight: DS.minTapTarget)
+                }
+                .buttonStyle(.glass)
+                .controlSize(.extraLarge)
+                .accessibilityIdentifier("pack.addToWhatsApp.animated")
+            } else {
+                Button {
+                    sheet = .export
+                } label: {
+                    Text("Add Animated Pack (\(animatedCount))")
+                        .frame(maxWidth: .infinity, minHeight: DS.minTapTarget)
+                }
+                .buttonStyle(.glassProminent)
+                .controlSize(.extraLarge)
+                .accessibilityIdentifier("pack.addToWhatsApp.animated")
+            }
         }
     }
 
-    private func setCover(_ item: StickerItem) {
-        store.setCover(item.id, in: packID)
+    private func reasonRow(for pack: StickerPack) -> some View {
+        let text: String
+        if pack.stickers.isEmpty {
+            text = "Add \(Limits.minStickers) stickers to share this pack."
+        } else if pack.isMixed {
+            text = "Each type needs \(Limits.minStickers) stickers to share."
+        } else {
+            text = shortfallText(for: pack) + "."
+        }
+
+        return Label(text, systemImage: "info.circle")
+            .font(DS.TextRole.supporting)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .accessibilityIdentifier("pack.exportReason")
+    }
+
+    // MARK: - Toolbar
+
+    @ToolbarContentBuilder
+    private var toolbarContent: some ToolbarContent {
+        if pack != nil {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Rename", systemImage: "pencil") {
+                        nameFocused = true
+                    }
+                    Button("Move to Folder", systemImage: "folder") {
+                        sheet = .folder
+                    }
+                    Button("Export Pack File", systemImage: "square.and.arrow.up") {
+                        exportFile()
+                    }
+
+                    Divider()
+
+                    Button("Delete Pack", systemImage: "trash", role: .destructive) {
+                        requestDeletePack()
+                    }
+                } label: {
+                    Label("Pack Options", systemImage: "ellipsis")
+                }
+                .accessibilityIdentifier("pack.optionsMenu")
+            }
+
+            ToolbarSpacer(.fixed, placement: .topBarTrailing)
+
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    addMenuItems
+                } label: {
+                    Label("Add Stickers", systemImage: "plus")
+                }
+                .accessibilityIdentifier("pack.addMenu")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var addMenuItems: some View {
+        if (pack?.stickers.count ?? 0) >= Limits.maxStickers {
+            Button("Pack is full") {}
+                .disabled(true)
+        } else {
+            Button("Photos or Videos", systemImage: "photo.on.rectangle") {
+                openCreateTab()
+            }
+
+            if cameraAvailable {
+                Button("Take Photo", systemImage: "camera") {
+                    cover = .camera
+                }
+            }
+
+            Button("From Files", systemImage: "folder") {
+                showingFileImporter = true
+            }
+        }
+    }
+
+    // MARK: - Sheets and covers
+
+    @ViewBuilder
+    private func sheetContent(for active: ActiveSheet) -> some View {
+        switch active {
+        case .preview(let id):
+            if let item = item(id) {
+                StickerPreviewSheet(
+                    item: item,
+                    isCover: pack?.stickers.first?.id == id,
+                    canDuplicate: (pack?.stickers.count ?? 0) < Limits.maxStickers,
+                    onEdit: { pending = .edit(id) },
+                    onEmojis: { pending = .emojis(id) },
+                    onSetCover: { setCover(id) },
+                    onDuplicate: { duplicate(id) },
+                    onDelete: { pending = .delete(id) }
+                )
+            }
+
+        case .emojis(let id):
+            if let item = item(id) {
+                EmojiPickerSheet(initialEmojis: item.emojis) { emojis in
+                    store.setEmojis(emojis, for: id, in: packID)
+                    selectionPulse += 1
+                }
+            }
+
+        case .folder:
+            FolderPickerSheet(currentFolder: pack?.folder, folders: store.folders) { folder in
+                store.setFolder(folder, for: packID)
+                selectionPulse += 1
+            }
+
+        case .export:
+            ExportSheet(store: store, packID: packID) { id in
+                pending = .edit(id)
+            }
+
+        case .share(let url):
+            ActivityView(url: url) {
+                sheet = nil
+            }
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
+    }
+
+    @ViewBuilder
+    private func coverContent(for active: Cover) -> some View {
+        switch active {
+        case .edit(let item):
+            if let source = item.source {
+                editor(for: source) { updated in
+                    store.updateSticker(updated, in: packID)
+                }
+            }
+
+        case .sound(let item):
+            SoundEditorView(source: soundSource(for: item)) { _ in
+                // Stickers don't store a sound clip yet; the editor still
+                // handles saving or sharing its own export.
+            }
+
+        case .new(let dropped):
+            editor(for: dropped.source) { sticker in
+                addDropped(sticker)
+            }
+
+        case .camera:
+            CameraPicker { image in
+                cover = nil
+                enqueueCapture(image)
+            } onCancel: {
+                cover = nil
+            }
+            .ignoresSafeArea()
+        }
+    }
+
+    @ViewBuilder
+    private func editor(for source: StickerSource, onDone: @escaping (StickerItem) -> Void) -> some View {
+        switch source {
+        case .image:
+            StickerEditorView(source: source, onDone: onDone)
+        case .gif:
+            GIFTrimView(source: source, onDone: onDone)
+        case .video:
+            VideoTrimView(source: source, onDone: onDone)
+        }
+    }
+
+    private func soundSource(for item: StickerItem) -> SoundEditSource {
+        if let source = item.source, case .video = source {
+            return .video(
+                url: StickerSourceStore.url(for: source),
+                range: 0...Limits.maxAnimationDuration,
+                animated: item.stickerData,
+                animationDuration: 0
+            )
+        }
+        return .animated(animated: item.stickerData, animationDuration: 0)
+    }
+
+    private func item(_ id: UUID) -> StickerItem? {
+        pack?.stickers.first { $0.id == id }
+    }
+
+    /// Runs deferred work once the sheet that asked for it has closed.
+    private func runPending() {
+        guard let action = pending else { return }
+        pending = nil
+
+        Task { @MainActor in
+            switch action {
+            case .edit(let id):
+                edit(id)
+            case .emojis(let id):
+                sheet = .emojis(id)
+            case .delete(let id):
+                activeAlert = .deleteSticker(id)
+            }
+        }
+    }
+
+    // MARK: - Sticker actions
+
+    private func edit(_ id: UUID) {
+        guard let item = item(id), item.source != nil else { return }
+        cover = .edit(item)
+    }
+
+    private func addSound(_ id: UUID) {
+        guard let item = item(id), item.kind == .animated else { return }
+        cover = .sound(item)
+    }
+
+    private func setCover(_ id: UUID) {
+        store.setCover(id, in: packID)
         selectionPulse += 1
     }
 
-    private func duplicate(_ item: StickerItem) {
-        store.duplicateSticker(item.id, in: packID)
+    private func duplicate(_ id: UUID) {
+        store.duplicateSticker(id, in: packID)
         selectionPulse += 1
+    }
+
+    /// Moves one sticker a single position. The destination offset follows
+    /// `Array.move`: moving later means "before the element after the next one".
+    private func move(_ id: UUID, by step: Int) {
+        guard let pack,
+              let from = pack.stickers.firstIndex(where: { $0.id == id }) else { return }
+        let target = from + step
+        guard target >= 0, target < pack.stickers.count else { return }
+
+        let destination = step > 0 ? from + 2 : from - 1
+        store.moveStickers(in: packID, fromOffsets: IndexSet(integer: from), toOffset: destination)
+        impactPulse += 1
+        AccessibilityNotification.Announcement("Moved to position \(target + 1)").post()
     }
 
     private func reorder(payloads: [String], onto target: StickerItem) -> Bool {
@@ -379,39 +736,7 @@ struct PackEditorView: View {
         return true
     }
 
-    // MARK: - Editing existing stickers
-
-    private func edit(_ item: StickerItem) {
-        guard item.source != nil else { return }
-        editTask = item.kind == .animated ? .animatedSticker(item) : .staticSticker(item)
-    }
-
-    @ViewBuilder
-    private func editSheet(for task: EditTask) -> some View {
-        switch task {
-        case .staticSticker(let sticker):
-            if let source = sticker.source {
-                StickerEditorView(source: source) { updated in
-                    store.updateSticker(updated, in: packID)
-                }
-            }
-
-        case .animatedSticker(let sticker):
-            if let source = sticker.source {
-                if case .gif = source {
-                    GIFTrimView(source: source) { updated in
-                        store.updateSticker(updated, in: packID)
-                    }
-                } else {
-                    VideoTrimView(source: source) { updated in
-                        store.updateSticker(updated, in: packID)
-                    }
-                }
-            }
-        }
-    }
-
-    // MARK: - Dropping new stickers
+    // MARK: - Adding stickers
 
     /// A drop adds to this pack. Capacity and the single-kind rule are checked up
     /// front so the user gets a clear message instead of a half-open editor.
@@ -423,52 +748,12 @@ struct PackEditorView: View {
 
         guard pack.stickers.count < Limits.maxStickers else {
             StickerSourceStore.delete(source)
-            presentDropError("This pack is full — it holds at most \(Limits.maxStickers) stickers.")
+            presentError("This pack is full. It holds at most \(Limits.maxStickers) stickers.")
+            warningPulse += 1
             return
         }
 
-        if let packKind = pack.kind, packKind != dropKind(for: source) {
-            StickerSourceStore.delete(source)
-            presentDropError(
-                packKind == .animated
-                    ? "This pack holds videos. Add a video or GIF, or start a new pack."
-                    : "This pack holds photos. Add a photo, or start a new pack."
-            )
-            return
-        }
-
-        droppedSource = DroppedSource(source: source)
-    }
-
-    /// A source's kind: stills are static, GIFs and videos animated.
-    private func dropKind(for source: StickerSource) -> StickerKind {
-        switch source {
-        case .image: .static
-        case .video, .gif: .animated
-        }
-    }
-
-    private func presentDropError(_ message: String) {
-        activeAlert = .error(message)
-        errorPulse += 1
-    }
-
-    @ViewBuilder
-    private func droppedEditor(for source: StickerSource) -> some View {
-        switch source {
-        case .image:
-            StickerEditorView(source: source) { sticker in
-                addDropped(sticker)
-            }
-        case .video:
-            VideoTrimView(source: source) { sticker in
-                addDropped(sticker)
-            }
-        case .gif:
-            GIFTrimView(source: source) { sticker in
-                addDropped(sticker)
-            }
-        }
+        cover = .new(DroppedSource(source: source))
     }
 
     private func addDropped(_ sticker: StickerItem) {
@@ -476,56 +761,62 @@ struct PackEditorView: View {
             try store.add(sticker, to: packID)
             selectionPulse += 1
         } catch {
-            activeAlert = .error(error.localizedDescription)
-            errorPulse += 1
+            presentError(error.localizedDescription)
         }
     }
 
-    // MARK: - Toolbar
+    /// Files picked from the Files app go to the Create queue, which owns
+    /// editing and choosing the destination pack.
+    private func handleImported(_ result: Result<[URL], Error>) {
+        switch result {
+        case .failure(let error):
+            presentError(error.localizedDescription)
+        case .success(let urls):
+            let manager = FileManager.default
+            let folder = manager.temporaryDirectory
+                .appendingPathComponent("PackAdd-\(UUID().uuidString)", isDirectory: true)
+            var staged: [URL] = []
 
-    @ToolbarContentBuilder
-    private var toolbarContent: some ToolbarContent {
-        // The bar carries the options menu plus the single primary action. The
-        // only add affordance is the dashed tile in the grid.
-        ToolbarItem(placement: .topBarTrailing) {
-            Menu {
-                Button("Rename…", systemImage: "pencil") {
-                    draftName = pack?.name ?? ""
-                    activeAlert = .rename
-                }
-                Button("Folder…", systemImage: "folder") {
-                    showingFolder = true
-                }
-
-                // The toolbar primary is the WhatsApp import, so this menu only
-                // carries the `.stickreatepack` backup file.
-                Button("Export Pack File…", systemImage: "square.and.arrow.up") {
-                    exportFile()
-                }
-
-                Divider()
-
-                Button("Delete Pack…", systemImage: "trash", role: .destructive) {
-                    activeAlert = .deletePack
-                }
-            } label: {
-                Label("More", systemImage: "ellipsis.circle")
+            do {
+                try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+            } catch {
+                presentError(error.localizedDescription)
+                return
             }
-            .accessibilityLabel("Pack options")
-        }
 
-        if canExport {
-            PrimaryActionItem(
-                title: "Add to WhatsApp",
-                systemImage: "plus.message",
-                iconOnly: true
-            ) {
-                showingExport = true
+            for url in urls {
+                let scoped = url.startAccessingSecurityScopedResource()
+                defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+                let target = folder.appendingPathComponent(url.lastPathComponent)
+                if (try? manager.copyItem(at: url, to: target)) != nil {
+                    staged.append(target)
+                }
             }
+
+            guard !staged.isEmpty else {
+                presentError("Those files couldn't be read.")
+                return
+            }
+            IncomingMedia.shared.enqueue(urls: staged)
         }
     }
 
-    // MARK: - Alerts & dialogs
+    private func enqueueCapture(_ image: UIImage) {
+        guard let data = image.jpegData(compressionQuality: 0.95) else {
+            presentError("The photo couldn't be saved.")
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("Camera-\(UUID().uuidString).jpg")
+        do {
+            try data.write(to: url, options: .atomic)
+            IncomingMedia.shared.enqueue(urls: [url])
+        } catch {
+            presentError(error.localizedDescription)
+        }
+    }
+
+    // MARK: - Alerts
 
     private var alertIsPresented: Binding<Bool> {
         Binding(
@@ -536,10 +827,9 @@ struct PackEditorView: View {
 
     private var alertTitle: String {
         switch activeAlert {
-        case .rename: "Rename Pack"
-        case .error: "Something went wrong"
-        case .deletePack: "Delete this pack?"
-        case .deleteSticker: "Delete this sticker?"
+        case .error: "Couldn't Finish"
+        case .deletePack: "Delete \(pack?.name ?? "Pack")?"
+        case .deleteSticker: "Delete This Sticker?"
         case nil: ""
         }
     }
@@ -547,18 +837,14 @@ struct PackEditorView: View {
     @ViewBuilder
     private var alertActions: some View {
         switch activeAlert {
-        case .rename:
-            TextField("Pack name", text: $draftName)
-            Button("Save") { saveName() }
-            Button("Cancel", role: .cancel) {}
         case .error:
             Button("OK", role: .cancel) {}
         case .deletePack:
-            Button("Delete Pack", role: .destructive) { deletePack() }
+            Button("Delete", role: .destructive) { deletePack() }
             Button("Cancel", role: .cancel) {}
-        case .deleteSticker(let item):
-            Button("Delete Sticker", role: .destructive) {
-                store.removeSticker(item.id, from: packID)
+        case .deleteSticker(let id):
+            Button("Delete", role: .destructive) {
+                store.removeSticker(id, from: packID)
             }
             Button("Cancel", role: .cancel) {}
         case nil:
@@ -569,20 +855,45 @@ struct PackEditorView: View {
     @ViewBuilder
     private var alertMessage: some View {
         switch activeAlert {
-        case .rename: Text("Give this pack a name.")
-        case .error(let message): Text(message)
-        case .deletePack: Text("This removes the pack and all its stickers. You can't undo this.")
-        case .deleteSticker: Text("This removes the sticker from the pack. You can't undo this.")
-        case nil: EmptyView()
+        case .error(let message):
+            Text(message)
+        case .deletePack:
+            let count = pack?.stickers.count ?? 0
+            Text("This removes the pack and its \(count) stickers. You can't undo this.")
+        case .deleteSticker:
+            Text("This removes the sticker from the pack. You can't undo this.")
+        case nil:
+            EmptyView()
         }
     }
 
-    // MARK: - Actions
+    private func presentError(_ message: String) {
+        activeAlert = .error(message)
+        errorPulse += 1
+    }
 
-    private func saveName() {
+    // MARK: - Pack actions
+
+    private func commitName() {
         let trimmed = draftName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        store.rename(packID, to: trimmed)
+        guard let pack else { return }
+        guard !trimmed.isEmpty else {
+            draftName = pack.name
+            return
+        }
+        if trimmed != pack.name {
+            store.rename(packID, to: trimmed)
+        }
+        draftName = trimmed
+    }
+
+    /// Empty packs go without a prompt; a pack with stickers asks first.
+    private func requestDeletePack() {
+        if (pack?.stickers.isEmpty ?? true) {
+            deletePack()
+        } else {
+            activeAlert = .deletePack
+        }
     }
 
     private func deletePack() {
@@ -590,20 +901,19 @@ struct PackEditorView: View {
         dismiss()
     }
 
-    /// Writes a `.stickreatepack` and opens the share sheet. This is the data
-    /// backup/transfer path; the WhatsApp import is the primary action.
+    /// Writes a `.stickreatepack` and opens the share sheet. This is the backup
+    /// and transfer path; the WhatsApp import is the primary action.
     private func exportFile() {
         guard let pack else { return }
         Task { @MainActor in
             do {
-                // ZIP build + disk write off the main actor.
+                // ZIP build and disk write happen off the main actor.
                 let url = try await Task.detached(priority: .userInitiated) {
                     try PackArchive.writeTemporaryFile(pack)
                 }.value
-                shareItem = ShareItem(url: url)
+                sheet = .share(url)
             } catch {
-                activeAlert = .error(error.localizedDescription)
-                errorPulse += 1
+                presentError(error.localizedDescription)
             }
         }
     }
@@ -618,12 +928,11 @@ private func editorPreviewStore() -> (PackStore, UUID) {
     return (store, pack.id)
 }
 
-/// A pack long enough to expose title truncation, with enough stickers that the
-/// export primary (now icon-only) is present.
+/// A pack with a long name and enough stickers to be ready for WhatsApp.
 @MainActor
 private func exportablePreviewStore() -> (PackStore, UUID) {
     let store = PackStore()
-    let stickers = (0..<3).map { _ in
+    let stickers = (0..<4).map { _ in
         StickerItem(kind: .static, stickerData: Data(), previewData: Data())
     }
     let pack = StickerPack(name: "Weekend Trip Photos", stickers: stickers)
@@ -631,21 +940,34 @@ private func exportablePreviewStore() -> (PackStore, UUID) {
     return (store, pack.id)
 }
 
-#Preview("Exportable title") {
+@MainActor
+private func mixedPreviewStore() -> (PackStore, UUID) {
+    let store = PackStore()
+    let stickers = (0..<3).map { _ in
+        StickerItem(kind: .static, stickerData: Data(), previewData: Data())
+    } + (0..<3).map { _ in
+        StickerItem(kind: .animated, stickerData: Data(), previewData: Data())
+    }
+    let pack = StickerPack(name: "Mixed", stickers: stickers)
+    _ = store.importPack(pack)
+    return (store, pack.id)
+}
+
+#Preview("Ready") {
     let (store, id) = exportablePreviewStore()
     NavigationStack {
         PackEditorView(store: store, packID: id)
     }
 }
 
-#Preview("Light") {
-    let (store, id) = editorPreviewStore()
+#Preview("Mixed") {
+    let (store, id) = mixedPreviewStore()
     NavigationStack {
         PackEditorView(store: store, packID: id)
     }
 }
 
-#Preview("Dark") {
+#Preview("Empty, dark") {
     let (store, id) = editorPreviewStore()
     NavigationStack {
         PackEditorView(store: store, packID: id)
@@ -654,26 +976,15 @@ private func exportablePreviewStore() -> (PackStore, UUID) {
 }
 
 #Preview("Largest Dynamic Type") {
-    let (store, id) = editorPreviewStore()
+    let (store, id) = exportablePreviewStore()
     NavigationStack {
         PackEditorView(store: store, packID: id)
     }
     .dynamicTypeSize(.accessibility5)
 }
 
-#Preview("Small iPhone (SE)") {
-    let (store, id) = editorPreviewStore()
+#Preview("Pack not found") {
     NavigationStack {
-        PackEditorView(store: store, packID: id)
+        PackEditorView(store: PackStore(), packID: UUID())
     }
-    .frame(width: 375, height: 667)
 }
-
-#Preview("Large iPhone (Pro Max)") {
-    let (store, id) = editorPreviewStore()
-    NavigationStack {
-        PackEditorView(store: store, packID: id)
-    }
-    .frame(width: 430, height: 932)
-}
-

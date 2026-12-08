@@ -2,16 +2,19 @@ import SwiftUI
 import UIKit
 
 /// Picks up to `Limits.maxEmojisPerSticker` emojis for one sticker. Save is the
-/// single prominent action; the palette is content layer.
+/// one prominent action and stays off until at least one emoji is chosen; the
+/// palette is content layer.
 @MainActor
 struct EmojiPickerSheet: View {
     let onSave: ([String]) -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var selected: [String]
     @State private var custom = ""
     @State private var savePulse = 0
+    @State private var limitPulse = 0
 
     init(initialEmojis: [String], onSave: @escaping ([String]) -> Void) {
         self.onSave = onSave
@@ -27,13 +30,21 @@ struct EmojiPickerSheet: View {
         "🐶", "🐱", "🦊", "🐻", "🐼", "🐨", "🦁", "🐯"
     ]
 
-    private let paletteColumns = Array(repeating: GridItem(.flexible(), spacing: DS.Space.sm), count: 6)
+    /// Fewer columns at accessibility sizes so a cell never shrinks below the
+    /// tap target or clips its glyph.
+    private var paletteColumns: [GridItem] {
+        let count = typeSize.isAccessibilitySize ? 3 : 6
+        return Array(repeating: GridItem(.flexible(), spacing: DS.Space.sm), count: count)
+    }
+
+    private var isFull: Bool { selected.count >= Limits.maxEmojisPerSticker }
+
+    private var trimmedCustom: String {
+        custom.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
     private var canAddCustom: Bool {
-        let trimmed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        return !trimmed.isEmpty
-            && selected.count < Limits.maxEmojisPerSticker
-            && !selected.contains(trimmed)
+        !trimmedCustom.isEmpty && !selected.contains(trimmedCustom)
     }
 
     var body: some View {
@@ -49,23 +60,45 @@ struct EmojiPickerSheet: View {
             .navigationTitle("Emojis")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                CancelActionItem { dismiss() }
-                PrimaryActionItem(title: "Save") {
-                    savePulse += 1
-                    onSave(selected)
-                    dismiss()
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                        .accessibilityIdentifier("emoji.cancel")
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        savePulse += 1
+                        onSave(selected)
+                        dismiss()
+                    }
+                    .disabled(selected.isEmpty)
+                    .accessibilityIdentifier("emoji.save")
                 }
             }
         }
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
         .haptic(.success, trigger: savePulse)
+        .haptic(.warning, trigger: limitPulse)
     }
 
     // MARK: - Sections
 
     private var selectedSection: some View {
         VStack(alignment: .leading, spacing: DS.Space.sm) {
-            Text("Selected \(selected.count) of \(Limits.maxEmojisPerSticker)")
-                .font(DS.TextRole.supporting.weight(.semibold))
+            HStack {
+                Text("Selected \(selected.count) of \(Limits.maxEmojisPerSticker)")
+                    .font(DS.TextRole.supporting.weight(.semibold))
+                    .monospacedDigit()
+
+                Spacer(minLength: DS.Space.sm)
+
+                if !selected.isEmpty {
+                    Button("Clear All") { selected.removeAll() }
+                        .font(DS.TextRole.supporting)
+                        .frame(minHeight: DS.minTapTarget)
+                        .accessibilityIdentifier("emoji.clearAll")
+                }
+            }
 
             HStack(spacing: DS.Space.sm) {
                 ForEach(selected, id: \.self) { emoji in
@@ -73,8 +106,8 @@ struct EmojiPickerSheet: View {
                         remove(emoji)
                     } label: {
                         Text(emoji)
-                            .font(.largeTitle)
-                            .frame(width: DS.minTapTarget, height: DS.minTapTarget)
+                            .font(.title)
+                            .frame(minWidth: DS.minTapTarget, minHeight: DS.minTapTarget)
                             .background(
                                 DS.ColorRole.contentSurface,
                                 in: RoundedRectangle(cornerRadius: DS.Radius.thumb, style: .continuous)
@@ -85,7 +118,7 @@ struct EmojiPickerSheet: View {
                 }
 
                 if selected.isEmpty {
-                    Text("No emojis yet")
+                    Text("Pick up to \(Limits.maxEmojisPerSticker) emojis.")
                         .font(DS.TextRole.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -116,6 +149,12 @@ struct EmojiPickerSheet: View {
                                     : DS.ColorRole.contentSurface,
                                 in: RoundedRectangle(cornerRadius: DS.Radius.badge, style: .continuous)
                             )
+                            .overlay {
+                                if isSelected {
+                                    RoundedRectangle(cornerRadius: DS.Radius.badge, style: .continuous)
+                                        .strokeBorder(DS.ColorRole.accent, lineWidth: 2)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel(isSelected ? "Remove \(emoji)" : "Add \(emoji)")
@@ -133,11 +172,14 @@ struct EmojiPickerSheet: View {
             HStack(spacing: DS.Space.md) {
                 TextField("Emoji", text: $custom)
                     .textFieldStyle(.roundedBorder)
+                    .frame(minHeight: DS.minTapTarget)
                     .onSubmit { addCustom() }
+                    .accessibilityIdentifier("emoji.custom")
 
                 Button("Add") { addCustom() }
                     .buttonStyle(.glass)
                     .disabled(!canAddCustom)
+                    .accessibilityIdentifier("emoji.addCustom")
             }
         }
     }
@@ -147,7 +189,9 @@ struct EmojiPickerSheet: View {
     private func toggle(_ emoji: String) {
         if let index = selected.firstIndex(of: emoji) {
             selected.remove(at: index)
-        } else if selected.count < Limits.maxEmojisPerSticker {
+        } else if isFull {
+            limitPulse += 1
+        } else {
             selected.append(emoji)
         }
     }
@@ -157,11 +201,12 @@ struct EmojiPickerSheet: View {
     }
 
     private func addCustom() {
-        let trimmed = custom.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty,
-              selected.count < Limits.maxEmojisPerSticker,
-              !selected.contains(trimmed) else { return }
-        selected.append(trimmed)
+        guard canAddCustom else { return }
+        guard !isFull else {
+            limitPulse += 1
+            return
+        }
+        selected.append(trimmedCustom)
         custom = ""
     }
 }
@@ -177,17 +222,11 @@ struct EmojiPickerSheet: View {
         .preferredColorScheme(.dark)
 }
 
+#Preview("Empty") {
+    EmojiPickerSheet(initialEmojis: []) { _ in }
+}
+
 #Preview("Largest Dynamic Type") {
     EmojiPickerSheet(initialEmojis: ["😺", "🔥"]) { _ in }
         .dynamicTypeSize(.accessibility5)
-}
-
-#Preview("Small iPhone (SE)") {
-    EmojiPickerSheet(initialEmojis: ["😺", "🔥"]) { _ in }
-        .frame(width: 375, height: 667)
-}
-
-#Preview("Large iPhone (Pro Max)") {
-    EmojiPickerSheet(initialEmojis: ["😺", "🔥"]) { _ in }
-        .frame(width: 430, height: 932)
 }
