@@ -101,7 +101,8 @@ final class SoundWaveformTests: XCTestCase {
         let peaks = SoundWaveform.peaks(fromSamples: [0, 0.25, 0, -1, 0, 0.5], count: 2)
         XCTAssertEqual(peaks.count, 2)
         XCTAssertEqual(peaks.max() ?? 0, 1, accuracy: 0.0001)
-        XCTAssertEqual(peaks[1], 0.5, accuracy: 0.0001)
+        XCTAssertEqual(peaks[0], 0.25, accuracy: 0.0001)
+        XCTAssertEqual(peaks[1], 1, accuracy: 0.0001)
     }
 
     func testFewerSamplesThanBucketsStillProducesCountValues() {

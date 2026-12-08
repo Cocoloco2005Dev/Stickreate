@@ -42,7 +42,11 @@ final class SmokeUITests: XCTestCase {
         XCTAssertTrue(element("settings.list").waitForExistence(timeout: 20), "settings did not open")
         snap("05-settings")
 
-        element("settings.diagnostics").tap()
+        let diagnostics = element("settings.diagnostics")
+        for _ in 0..<6 where !(diagnostics.exists && diagnostics.isHittable) {
+            app.swipeUp()
+        }
+        diagnostics.tap()
         XCTAssertTrue(app.navigationBars.element(boundBy: 0).waitForExistence(timeout: 10), "diagnostics did not open")
         snap("06-diagnostics")
     }
