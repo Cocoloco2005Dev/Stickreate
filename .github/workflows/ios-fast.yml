@@ -1,0 +1,283 @@
+name: iOS Fast Verify
+
+# Fast feedback loop: build once, run unit + UI tests, and always hand back
+# screenshots as PNGs. Uses the same "newest Xcode" selection as ios.yml so the
+# two workflows can never disagree about the SDK.
+on:
+  push:
+    branches: [rework]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-fast-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  XCODE_PROJECT: Stickreate.xcodeproj
+  XCODE_SCHEME: Stickreate
+
+jobs:
+  verify:
+    name: Unit + UI screenshots
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          set -euo pipefail
+          CHOSEN=$(python3 - <<'PY'
+          import glob, os, re
+          apps = glob.glob('/Applications/Xcode*.app')
+          def ver(p):
+              m = re.search(r'Xcode[_.]?(\d+)(?:[_.](\d+))?', os.path.basename(p))
+              return (int(m.group(1)), int(m.group(2) or 0)) if m else (0, 0)
+          apps.sort(key=ver)
+          print(apps[-1] if apps else '')
+          PY
+          )
+          [ -n "$CHOSEN" ] || { echo "No Xcode found"; exit 1; }
+          echo "Selecting $CHOSEN"
+          sudo xcode-select -s "$CHOSEN/Contents/Developer"
+          xcodebuild -version
+
+      - name: Install XcodeGen
+        run: |
+          set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          fi
+          xcodegen --version
+
+      # SPM checkouts live outside DerivedData so the two caches never overlap.
+      - name: Cache SPM checkouts
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('project.yml') }}
+          restore-keys: |
+            spm-${{ runner.os }}-
+
+      - name: Cache DerivedData
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/DerivedData
+          key: dd-${{ runner.os }}-${{ hashFiles('project.yml', 'Stickreate/**/*.swift', 'StickreateTests/**/*.swift', 'StickreateUITests/**/*.swift') }}
+          restore-keys: |
+            dd-${{ runner.os }}-
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Pick simulator
+        run: |
+          set -euo pipefail
+          DEVICE_INFO=$(xcrun simctl list devices available --json | python3 -c "
+          import json,sys,re
+          data=json.load(sys.stdin)['devices']
+          def ver(rt):
+              m=re.search(r'iOS-(\d+)(?:-(\d+))?', rt)
+              return (int(m.group(1)), int(m.group(2) or 0)) if m else (0,0)
+          best=None
+          for rt,devs in data.items():
+              if 'iOS' not in rt:
+                  continue
+              for d in devs:
+                  if d.get('isAvailable') and d['name'].startswith('iPhone'):
+                      if best is None or ver(rt) > ver(best[0]):
+                          best=(rt,d['name'],d.get('udid',''))
+          print(f'{best[1]}|{best[2]}' if best else '')
+          ")
+          [ -n "$DEVICE_INFO" ] || { echo "No iPhone simulator available"; exit 1; }
+          echo "SIM_NAME=${DEVICE_INFO%%|*}" >> "$GITHUB_ENV"
+          echo "SIM_UDID=${DEVICE_INFO##*|}" >> "$GITHUB_ENV"
+          echo "Using ${DEVICE_INFO%%|*} (${DEVICE_INFO##*|})"
+
+      - name: Resolve Swift packages
+        run: |
+          set -euo pipefail
+          xcodebuild -resolvePackageDependencies \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+
+      - name: Build for testing
+        run: |
+          set -euo pipefail
+          xcodebuild build-for-testing \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: Boot simulator
+        run: |
+          set -euo pipefail
+          xcrun simctl boot "$SIM_UDID" 2>/dev/null || true
+          xcrun simctl bootstatus "$SIM_UDID" -b
+
+      - name: Unit tests + UI screenshots (light)
+        id: light
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          rm -rf "$RUNNER_TEMP/results/light.xcresult"
+          xcrun simctl ui "$SIM_UDID" appearance light
+          xcrun simctl uninstall "$SIM_UDID" com.cocol.stickreate 2>/dev/null || true
+          TEST_RUNNER_SCREENSHOT_MODE=light xcodebuild test-without-building \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -only-testing:StickreateTests \
+            -only-testing:StickreateUITests \
+            -resultBundlePath "$RUNNER_TEMP/results/light.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+
+      - name: UI screenshots (dark)
+        id: dark
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          rm -rf "$RUNNER_TEMP/results/dark.xcresult"
+          xcrun simctl ui "$SIM_UDID" appearance dark
+          xcrun simctl uninstall "$SIM_UDID" com.cocol.stickreate 2>/dev/null || true
+          TEST_RUNNER_SCREENSHOT_MODE=dark xcodebuild test-without-building \
+            -project "$XCODE_PROJECT" \
+            -scheme "$XCODE_SCHEME" \
+            -destination "platform=iOS Simulator,id=$SIM_UDID" \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages" \
+            -only-testing:StickreateUITests \
+            -resultBundlePath "$RUNNER_TEMP/results/dark.xcresult" \
+            CODE_SIGNING_ALLOWED=NO
+
+      # Every attachment leaves the bundle, not just screenshots, so a crash
+      # screenshot is never lost.
+      - name: Export attachments
+        if: always()
+        run: |
+          set -uo pipefail
+          SHOTS="$RUNNER_TEMP/shots"
+          rm -rf "$SHOTS"
+          mkdir -p "$SHOTS"
+          shopt -s nullglob
+          for bundle in "$RUNNER_TEMP"/results/*.xcresult; do
+            name=$(basename "$bundle" .xcresult)
+            out="$SHOTS/$name"
+            mkdir -p "$out"
+            if ! xcrun xcresulttool export attachments --path "$bundle" --output-path "$out" >/dev/null 2>&1; then
+              echo "::warning::xcresulttool could not export attachments from $name"
+            fi
+          done
+          # Attachments land as <uuid>.png; rename to the human name the test gave them.
+          python3 - "$SHOTS" <<'PY'
+          import json, os, shutil, sys
+          root = sys.argv[1]
+          for group in sorted(os.listdir(root)):
+              folder = os.path.join(root, group)
+              manifest = os.path.join(folder, "manifest.json")
+              if not os.path.isfile(manifest):
+                  continue
+              try:
+                  data = json.load(open(manifest))
+              except Exception as exc:
+                  print(f"manifest unreadable in {group}: {exc}")
+                  continue
+              for entry in data:
+                  test_id = entry.get("testIdentifier", "test")
+                  test_id = test_id.replace("/", "-").replace("()", "").replace(" ", "_")
+                  for att in entry.get("attachments", []):
+                      src = os.path.join(folder, att.get("exportedFileName", ""))
+                      if not os.path.isfile(src):
+                          continue
+                      label = att.get("suggestedHumanReadableName") or os.path.splitext(att["exportedFileName"])[0]
+                      label = label.replace("/", "-").replace(" ", "_")
+                      dst = os.path.join(folder, f"{label}{os.path.splitext(src)[1]}")
+                      if src != dst:
+                          shutil.copyfile(src, dst)
+          PY
+          find "$SHOTS" -maxdepth 1 -mindepth 1 -type d | sort
+          find "$SHOTS" -name '*.png' | sort | sed 's|^|  |'
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Upload result bundles
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcresult
+          path: ${{ runner.temp }}/results
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Job summary
+        if: always()
+        env:
+          LIGHT_OUTCOME: ${{ steps.light.outcome }}
+          DARK_OUTCOME: ${{ steps.dark.outcome }}
+        run: |
+          set -uo pipefail
+          python3 - <<'PY' > "$GITHUB_STEP_SUMMARY"
+          import json, os, subprocess
+          print("## iOS fast verify")
+          print()
+          print("| Pass | Result |")
+          print("| --- | --- |")
+          print(f"| Unit + UI (light) | {os.environ.get('LIGHT_OUTCOME', 'unknown')} |")
+          print(f"| UI (dark) | {os.environ.get('DARK_OUTCOME', 'unknown')} |")
+          print()
+          results = os.path.join(os.environ.get("RUNNER_TEMP", ""), "results")
+          bundles = sorted(os.listdir(results)) if os.path.isdir(results) else []
+          for bundle in bundles:
+              if not bundle.endswith(".xcresult"):
+                  continue
+              path = os.path.join(results, bundle)
+              try:
+                  raw = subprocess.run(
+                      ["xcrun", "xcresulttool", "get", "test-results", "summary",
+                       "--path", path, "--format", "json"],
+                      capture_output=True, text=True, timeout=60,
+                  ).stdout
+                  summary = json.loads(raw)
+              except Exception:
+                  continue
+              total = summary.get("totalTestCount", 0)
+              passed = summary.get("passedTests", 0)
+              failed = summary.get("failedTests", 0)
+              print(f"**{bundle}**: {passed}/{total} passed, {failed} failed")
+              print()
+          shots = os.path.join(os.environ.get("RUNNER_TEMP", ""), "shots")
+          if os.path.isdir(shots):
+              for group in sorted(os.listdir(shots)):
+                  folder = os.path.join(shots, group)
+                  pngs = sorted(f for f in os.listdir(folder) if f.endswith(".png")) if os.path.isdir(folder) else []
+                  if pngs:
+                      print(f"**Screenshots ({group})**: {len(pngs)} PNG")
+                      for png in pngs:
+                          print(f"- `{group}/{png}`")
+                      print()
+          PY
+
+      - name: Fail if any pass failed
+        if: always()
+        run: |
+          set -uo pipefail
+          [ "${{ steps.light.outcome }}" = "success" ] || { echo "::error::unit + light UI pass failed"; exit 1; }
+          [ "${{ steps.dark.outcome }}" = "success" ] || { echo "::error::dark UI pass failed"; exit 1; }

@@ -83,6 +83,7 @@ targets:
     scheme:
       testTargets:
         - StickreateTests
+        - StickreateUITests
       gatherCoverageData: false
 
   StickreateTests:
@@ -97,3 +98,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.cocol.stickreate.tests
         GENERATE_INFOPLIST_FILE: YES
+
+  StickreateUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "26.0"
+    sources:
+      - path: StickreateUITests
+    dependencies:
+      - target: Stickreate
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cocol.stickreate.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_TARGET_NAME: Stickreate

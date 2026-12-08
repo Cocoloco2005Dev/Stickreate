@@ -1,0 +1,92 @@
+# Push the current branch, wait for the iOS Fast Verify run, and pull its
+# artifacts into %TEMP%\stickreate-ci\<runid>. Prints the run URL and path.
+#
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File scripts\ci-watch.ps1
+#   powershell -ExecutionPolicy Bypass -File scripts\ci-watch.ps1 -TimeoutMinutes 40
+
+[CmdletBinding()]
+param(
+    [string]$Branch = "rework",
+    [string]$Workflow = "ios-fast.yml",
+    [int]$TimeoutMinutes = 30
+)
+
+$ErrorActionPreference = "Stop"
+
+function Stop-WithError([string]$Message) {
+    Write-Host $Message -ForegroundColor Red
+    exit 1
+}
+
+$gh = (Get-Command gh -ErrorAction SilentlyContinue)
+if (-not $gh) { Stop-WithError "gh CLI not found on PATH" }
+$ghPath = $gh.Source
+
+$repoRoot = (git rev-parse --show-toplevel 2>$null)
+if (-not $repoRoot) { Stop-WithError "not inside a git repository" }
+Push-Location $repoRoot
+
+try {
+    Write-Host "Pushing $Branch ..."
+    git push origin "HEAD:$Branch"
+    if ($LASTEXITCODE -ne 0) { Stop-WithError "git push failed ($LASTEXITCODE)" }
+
+    $head = (git rev-parse HEAD).Trim()
+    Write-Host "HEAD $head"
+
+    # The push may take a few seconds to show up as a run.
+    $run = $null
+    $deadline = (Get-Date).AddSeconds(90)
+    while (-not $run -and (Get-Date) -lt $deadline) {
+        $json = gh run list --workflow=$Workflow --branch=$Branch --limit 10 --json databaseId,status,conclusion,headSha,createdAt,url
+        if ($LASTEXITCODE -eq 0 -and $json) {
+            $runs = $json | ConvertFrom-Json
+            $run = $runs | Where-Object { $_.headSha -eq $head } |
+                Sort-Object { [datetime]$_.createdAt } -Descending | Select-Object -First 1
+        }
+        if (-not $run) { Start-Sleep -Seconds 5 }
+    }
+    if (-not $run) { Stop-WithError "no $Workflow run for $head on $Branch" }
+
+    $runId = $run.databaseId
+    $runUrl = $run.url
+    Write-Host "Watching run $runId"
+    Write-Host $runUrl
+
+    $log = Join-Path $env:TEMP "stickreate-ci-watch-$runId.log"
+    $errLog = "$log.err"
+    $proc = Start-Process -FilePath $ghPath `
+        -ArgumentList @("run", "watch", "$runId", "--exit-status", "--interval", "20") `
+        -NoNewWindow -PassThru -RedirectStandardOutput $log -RedirectStandardError $errLog
+
+    $watchDeadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    while (-not $proc.HasExited -and (Get-Date) -lt $watchDeadline) {
+        Start-Sleep -Seconds 5
+        $proc.Refresh()
+    }
+    if (-not $proc.HasExited) {
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Write-Host "watch timed out after $TimeoutMinutes min; artifacts may be missing" -ForegroundColor Yellow
+    }
+
+    $info = gh run view "$runId" --json status,conclusion,url | ConvertFrom-Json
+    Write-Host ("status={0} conclusion={1}" -f $info.status, $info.conclusion)
+    Write-Host $info.url
+
+    $dest = Join-Path (Join-Path $env:TEMP "stickreate-ci") "$runId"
+    if (Test-Path $dest) { Remove-Item $dest -Recurse -Force }
+    New-Item -ItemType Directory -Path $dest -Force | Out-Null
+    gh run download "$runId" --dir $dest
+    if ($LASTEXITCODE -ne 0) { Write-Host "artifact download failed (run may still be running)" -ForegroundColor Yellow }
+
+    Write-Host "Artifacts: $dest"
+
+    if (Test-Path $log) { Write-Host "--- gh run watch output ---"; Get-Content $log -Tail 20 }
+
+    if ($info.conclusion -ne "success") { exit 1 }
+    exit 0
+}
+finally {
+    Pop-Location
+}
