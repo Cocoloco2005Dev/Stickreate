@@ -1,13 +1,14 @@
 import SwiftUI
 import UIKit
-import Combine
 
-/// Edits a stored GIF: duration trim, spatial crop, then an explicit
-/// Original / Intelligent Cut choice — the GIF counterpart of `VideoTrimView`.
+/// Edits a stored GIF in three steps: Trim, Crop, and an explicit Original /
+/// Intelligent Cut choice. The GIF counterpart of `VideoTrimView`, built on the
+/// same `Features/Trim` components.
 ///
-/// AVFoundation can't decode a GIF, so there is no `AVPlayer`. The preview
-/// cycles the frames already extracted by `FrameExtractor` on a timer, and
-/// respects Reduce Motion by resting on the first frame of the selection.
+/// AVFoundation can't play a GIF, so the preview cycles frames decoded once by
+/// `FrameExtractor.framesAsync(fromGIF:)`. Those same frames go to the sticker
+/// factory, so the GIF is never decoded twice. The playback task only exists
+/// while playing, and Reduce Motion starts paused.
 @MainActor
 struct GIFTrimView: View {
     let source: StickerSource
@@ -16,123 +17,83 @@ struct GIFTrimView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private enum Step: Hashable {
-        case trim
-        case crop
-        case background
+    private enum LoadState: Equatable {
+        case loading
+        case ready
+        case failed(String)
     }
 
-    @State private var step: Step = .trim
+    @State private var step: TrimStep = .trim
+    @State private var loadState: LoadState = .loading
+    @State private var hasStartedLoading = false
 
-    @State private var frames: [Frame]?
-    @State private var isLoading = true
-    @State private var didLoad = false
-    @State private var loadErrorMessage: String?
+    @State private var lower: TimeInterval = 0
+    @State private var upper: TimeInterval = 0
 
-    @State private var lowerBound: TimeInterval = 0
-    @State private var upperBound: TimeInterval = 0
+    @State private var cropRect = CropGeometry.fullRect
+    @State private var cropRatio: CropRatio = .free
+    @State private var mediaAspect: CGFloat = 1
+    @State private var thumbnails: [UIImage?] = []
 
-    /// Normalized (0...1) top-left crop rect. Defaults to the full frame.
-    @State private var cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
-    /// Display aspect (width / height) of the GIF, for the crop overlay.
-    @State private var frameAspect: CGFloat?
+    @State private var choice: StickerBackgroundChoice = .original
+    @State private var backgroundFrame: UIImage?
+    @State private var limitTick = 0
 
-    @State private var filmstrip: [UIImage] = []
+    @State private var playback = GIFPlayback()
+    @State private var creation = TrimCreationModel()
+    @State private var cutPreview = TrimCutPreviewModel()
 
-    /// Index into `frames` of the frame currently shown. Playback and scrubbing
-    /// both move this; the playhead is derived from it (delay-aware).
-    @State private var previewIndex = 0
-    @State private var isPlaying = false
-    @State private var tickAccumulator: TimeInterval = 0
+    private var duration: TimeInterval { playback.duration }
+    private var clipLength: TimeInterval { max(0, upper - lower) }
+    private var maxSpan: TimeInterval { min(Limits.maxAnimationDuration, duration) }
+    private var hasCrop: Bool { !CropGeometry.isFull(cropRect) }
 
-    @State private var backgroundChoice: StickerBackgroundChoice = .original
-
-    @State private var isCreating = false
-    @State private var stage: StickerCreationStage?
-    @State private var errorMessage: String?
-    @State private var successPulse = 0
-    @State private var creationTask: Task<Void, Never>?
-
-    /// Fixed UI tick; the delay-aware accumulator advances the frame index, so
-    /// frames are shown for their real GIF delays rather than the tick length.
-    private let previewTimer = Timer.publish(every: 1.0 / 30.0, on: .main, in: .common).autoconnect()
-    private let tick: TimeInterval = 1.0 / 30.0
-
-    private var duration: TimeInterval {
-        frames?.reduce(0) { $0 + max($1.duration, 0) } ?? 0
+    private var atLimit: Bool {
+        duration > Limits.maxAnimationDuration && clipLength >= Limits.maxAnimationDuration - 0.05
     }
 
-    private var clipLength: TimeInterval { max(0, upperBound - lowerBound) }
-
-    /// Full-list index range of the frames inside the current selection.
-    private var selectedRange: Range<Int> {
-        guard let frames, !frames.isEmpty else { return 0..<0 }
-        return StickerFactory.frameRange(
-            for: lowerBound...upperBound,
-            durations: frames.map(\.duration)
-        )
+    private var primaryTitle: String {
+        step == .background ? "Create" : "Next"
     }
 
-    private var currentImage: UIImage? {
-        guard let frames, !frames.isEmpty else { return nil }
-        return frames[min(max(previewIndex, 0), frames.count - 1)].image
-    }
-
-    /// Cumulative start time of `previewIndex`, for the filmstrip marker.
-    private var playhead: TimeInterval {
-        guard let frames else { return 0 }
-        let index = min(max(previewIndex, 0), frames.count)
-        return frames[..<index].reduce(0) { $0 + max($1.duration, 0) }
-    }
-
-    private var stepTitle: String {
+    private var primaryIdentifier: String {
         switch step {
-        case .trim: "Trim"
-        case .crop: "Crop"
-        case .background: "Background"
+        case .trim: "trim.next"
+        case .crop: "crop.next"
+        case .background: "background.continue"
         }
     }
 
-    private var backLabel: String {
-        switch step {
-        case .trim: "Close"
-        case .crop: "Back to trim"
-        case .background: "Back to crop"
-        }
-    }
-
-    private var hasCrop: Bool {
-        !(cropRect.minX <= 0.001
-            && cropRect.minY <= 0.001
-            && cropRect.width >= 0.999
-            && cropRect.height >= 0.999)
-    }
+    // MARK: - Body
 
     var body: some View {
         NavigationStack {
             content
-                .navigationTitle(stepTitle)
+                .navigationTitle(step.title)
                 .navigationBarTitleDisplayMode(.inline)
+                .navigationSubtitle(step.subtitle)
                 .toolbar { toolbarContent }
         }
-        .preferredColorScheme(.dark)
         .task { await load() }
-        .onChange(of: lowerBound) { _, _ in handleSelectionChange() }
-        .onChange(of: upperBound) { _, _ in handleSelectionChange() }
-        .onReceive(previewTimer) { _ in tickPlayback() }
-        .creationProgressOverlay(isCreating, stage: stage, onCancel: cancelCreation)
-        .haptic(.success, trigger: successPulse)
-        .announceOnChange(of: stage.announcementPhase) { $0 }
+        .onDisappear { teardown() }
+        .onChange(of: choice) { _, newValue in choiceChanged(newValue) }
+        .onChange(of: cropRatio) { _, newValue in ratioChanged(newValue) }
+        .interactiveDismissDisabled(creation.isCreating)
+        .creationProgressOverlay(creation.isCreating, stage: creation.stage, onCancel: cancelCreation)
+        .haptic(.success, trigger: creation.successPulse)
+        .haptic(.error, trigger: creation.errorPulse)
+        .haptic(.warning, trigger: limitTick)
+        .announceOnChange(of: creation.stage.announcementPhase) { $0 }
         .alert(
-            "Couldn't create sticker",
+            "Couldn't Create Sticker",
             isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
+                get: { creation.errorMessage != nil },
+                set: { if !$0 { creation.errorMessage = nil } }
             )
         ) {
-            Button("OK", role: .cancel) { errorMessage = nil }
+            Button("OK", role: .cancel) { creation.errorMessage = nil }
         } message: {
-            Text(errorMessage ?? "")
+            Text(creation.errorMessage ?? "")
         }
     }
 
@@ -140,12 +101,29 @@ struct GIFTrimView: View {
 
     @ToolbarContentBuilder
     private var toolbarContent: some ToolbarContent {
-        BackActionItem(label: backLabel, isDisabled: isCreating) { goBack() }
-        PrimaryActionItem(
-            title: step == .background ? "Apply" : "Next",
-            isDisabled: frames == nil || isCreating || (step == .trim && clipLength <= 0)
-        ) {
-            advance()
+        ToolbarItem(placement: .cancellationAction) {
+            if step == .trim {
+                Button("Cancel") { dismiss() }
+                    .disabled(creation.isCreating)
+                    .accessibilityIdentifier("trim.cancel")
+            } else {
+                Button {
+                    goBack()
+                } label: {
+                    Image(systemName: "chevron.left")
+                        .fontWeight(.semibold)
+                }
+                .disabled(creation.isCreating)
+                .accessibilityLabel(step == .crop ? "Back to Trim" : "Back to Crop")
+                .accessibilityIdentifier("trim.back")
+            }
+        }
+
+        ToolbarItem(placement: .confirmationAction) {
+            Button(primaryTitle) { advance() }
+                .buttonStyle(.glassProminent)
+                .disabled(loadState != .ready || creation.isCreating || (step == .trim && clipLength <= 0.01))
+                .accessibilityIdentifier(primaryIdentifier)
         }
     }
 
@@ -153,351 +131,220 @@ struct GIFTrimView: View {
 
     @ViewBuilder
     private var content: some View {
-        if frames != nil {
-            ZStack(alignment: .top) {
-                switch step {
-                case .trim:
-                    trimScreen
-
-                case .crop:
-                    cropScreen
-
-                case .background:
-                    BackgroundChoiceView(previewImage: currentImage, choice: $backgroundChoice)
-                        .background(Color(uiColor: .systemBackground))
-                }
-            }
-        } else if isLoading {
+        switch loadState {
+        case .loading:
             LoadingState(title: "Loading GIF…")
-        } else {
+
+        case .failed(let message):
             EmptyState(
                 symbol: "exclamationmark.triangle",
-                title: "Couldn't Open This GIF",
-                message: loadErrorMessage ?? "Try choosing a different GIF."
+                title: "Can't Open This GIF",
+                message: message
             ) {
                 Button("Try Again") { retry() }
                     .buttonStyle(.glassProminent)
-                Button("Close") { dismiss() }
-                    .buttonStyle(.glass)
-            }
-        }
-    }
-
-    private var trimScreen: some View {
-        VStack(spacing: 0) {
-            previewArea
-            bottomPanel
-        }
-        .background(Color.black.ignoresSafeArea())
-    }
-
-    // MARK: - Preview
-
-    /// GIFs can't be played by AVKit, so the extracted frames are cycled in a
-    /// plain `Image`; `tickPlayback` owns the delay-aware advance.
-    private var previewArea: some View {
-        ZStack {
-            Color.black
-
-            if let image = currentImage {
-                Image(uiImage: image)
-                    .resizable()
-                    .scaledToFit()
-            } else {
-                ProgressView()
-                    .tint(.white)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .accessibilityElement(children: .contain)
-    }
-
-    private func transportRow(showPlay: Bool) -> some View {
-        HStack(spacing: DS.Space.md) {
-            if showPlay {
-                playPauseButton
+                    .accessibilityIdentifier("gif.retry")
+                Button("Choose Another") { dismiss() }
+                    .accessibilityIdentifier("gif.chooseAnother")
             }
 
-            Text("\(timeString(playhead)) / \(timeString(duration))")
-                .font(DS.TextRole.supporting.monospacedDigit())
-                .foregroundStyle(.white)
-                .accessibilityLabel("Playback position")
-                .accessibilityValue("\(timeString(playhead)) of \(timeString(duration))")
-
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var playPauseButton: some View {
-        Button {
-            togglePlayback()
-        } label: {
-            Image(systemName: isPlaying ? "pause.fill" : "play.fill")
-                .font(DS.TextRole.supporting.weight(.bold))
-                .foregroundStyle(.white)
-                .frame(width: DS.minTapTarget, height: DS.minTapTarget)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(isPlaying ? "Pause" : "Play")
-    }
-
-    // MARK: - Bottom panel
-
-    private var bottomPanel: some View {
-        VStack(spacing: DS.Space.md) {
-            transportRow(showPlay: true)
-            selectionReadout
-            filmstripView
-
-            Text("WhatsApp caps animated stickers at 500 KB and \(Int(Limits.maxAnimationDuration)) s, so the app compresses automatically.")
-                .font(DS.TextRole.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.horizontal, DS.Space.lg)
-        .padding(.top, DS.Space.lg)
-        .padding(.bottom, DS.Space.md)
-        .background(Color.black)
-    }
-
-    private var filmstripView: some View {
-        FilmstripView(
-            thumbnails: filmstrip,
-            duration: duration,
-            playhead: playhead,
-            minSpan: min(0.2, duration),
-            maxSpan: min(Limits.maxAnimationDuration, duration),
-            lower: $lowerBound,
-            upper: $upperBound,
-            onScrub: { time in scrub(to: time) }
-        )
-    }
-
-    // MARK: - Crop screen
-
-    private var cropScreen: some View {
-        VStack(spacing: 0) {
-            cropCanvas
-            cropControls
-        }
-        .background(Color.black.ignoresSafeArea())
-    }
-
-    private var cropCanvas: some View {
-        GeometryReader { proxy in
-            let canvas = proxy.size
-            let frame = mediaFrame(in: canvas)
-
-            ZStack {
-                Color.black
-
-                if let image = currentImage {
-                    Image(uiImage: image)
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: frame.width, height: frame.height)
-                        .position(x: frame.midX, y: frame.midY)
-                } else {
-                    ProgressView()
-                        .tint(.white)
-                }
-
-                if frame.width > 0 {
-                    CropOverlay(cropRect: $cropRect, frameRect: frame)
+        case .ready:
+            Group {
+                switch step {
+                case .trim: trimStep
+                case .crop: cropStep
+                case .background: backgroundStep
                 }
             }
-            .frame(width: canvas.width, height: canvas.height)
+            .accessibilityIdentifier("gif.step")
         }
     }
 
-    private var cropControls: some View {
-        VStack(spacing: DS.Space.md) {
-            transportRow(showPlay: true)
+    // MARK: Trim
 
-            HStack(spacing: DS.Space.md) {
-                Text("Drag to frame the crop. It applies to every frame.")
-                    .font(DS.TextRole.caption)
+    private var trimStep: some View {
+        VStack(spacing: 0) {
+            GIFStage(playback: playback)
+                .trimPlayToggle(isPlaying: playback.isPlaying) { playback.toggle() }
+                .accessibilityIdentifier("trim.stage")
+
+            VStack(spacing: DS.Space.md) {
+                TrimInfoRow(length: clipLength, limit: maxSpan, atLimit: atLimit)
+
+                TrimTimeline(
+                    thumbnails: thumbnails,
+                    duration: duration,
+                    clock: playback.clock,
+                    minSpan: min(0.5, duration),
+                    maxSpan: maxSpan,
+                    lower: $lower,
+                    upper: $upper,
+                    onBegin: { playback.beginScrub() },
+                    onScrub: { playback.scrub(to: $0) },
+                    onEnd: { playback.commitSelection(lower: lower, upper: upper) },
+                    onLimit: { limitTick += 1 }
+                )
+
+                Text("Drag the white handles to choose up to \(Int(Limits.maxAnimationDuration)) seconds.")
+                    .font(DS.TextRole.footnote)
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
-
-                Button("Reset") {
-                    resetCrop()
-                }
-                .buttonStyle(.glass)
-                .disabled(!hasCrop)
-                .accessibilityLabel("Reset crop")
             }
-
-            filmstripView
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.top, DS.Space.md)
+            .padding(.bottom, DS.Space.sm)
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom))
         }
-        .padding(.horizontal, DS.Space.lg)
-        .padding(.top, DS.Space.lg)
-        .padding(.bottom, DS.Space.md)
-        .background(Color.black)
     }
 
-    /// Where the aspect-fit frame is drawn inside the crop canvas.
-    private func mediaFrame(in canvas: CGSize) -> CGRect {
-        guard canvas.width > 0, canvas.height > 0 else { return .zero }
-        let aspect = max(frameAspect ?? 1, 0.01)
+    // MARK: Crop
 
-        let mediaWidth: CGFloat
-        let mediaHeight: CGFloat
-        if canvas.width / canvas.height > aspect {
-            mediaHeight = canvas.height
-            mediaWidth = mediaHeight * aspect
-        } else {
-            mediaWidth = canvas.width
-            mediaHeight = mediaWidth / aspect
+    private var cropStep: some View {
+        VStack(spacing: 0) {
+            GeometryReader { proxy in
+                let frame = CropGeometry.mediaFrame(in: proxy.size, aspect: mediaAspect)
+                ZStack {
+                    GIFStage(playback: playback)
+                    if frame.width > 0 {
+                        CropOverlay(
+                            cropRect: $cropRect,
+                            frameRect: frame,
+                            lockedRatio: cropRatio.ratio,
+                            mediaAspect: mediaAspect
+                        )
+                    }
+                }
+                .frame(width: proxy.size.width, height: proxy.size.height)
+            }
+            .clipped()
+
+            VStack(spacing: DS.Space.md) {
+                Picker("Aspect ratio", selection: $cropRatio) {
+                    ForEach(CropRatio.allCases) { ratio in
+                        Text(ratio.title).tag(ratio)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("crop.ratio")
+
+                HStack(spacing: DS.Space.md) {
+                    Text("Drag to frame the crop. It applies to every frame.")
+                        .font(DS.TextRole.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+
+                    Button("Reset") { resetCrop() }
+                        .buttonStyle(.bordered)
+                        .controlSize(.large)
+                        .frame(minHeight: DS.minTapTarget)
+                        .disabled(!hasCrop && cropRatio == .free)
+                        .accessibilityLabel("Reset crop")
+                        .accessibilityIdentifier("crop.reset")
+                }
+            }
+            .padding(.horizontal, DS.Space.lg)
+            .padding(.top, DS.Space.md)
+            .padding(.bottom, DS.Space.sm)
+            .background(Color(uiColor: .systemBackground).ignoresSafeArea(edges: .bottom))
         }
-
-        return CGRect(
-            x: (canvas.width - mediaWidth) / 2,
-            y: (canvas.height - mediaHeight) / 2,
-            width: mediaWidth,
-            height: mediaHeight
-        )
     }
 
     private func resetCrop() {
-        cropRect = CGRect(x: 0, y: 0, width: 1, height: 1)
+        cropRatio = .free
+        cropRect = CropGeometry.fullRect
     }
 
-    private var selectionReadout: some View {
-        HStack(spacing: DS.Space.sm) {
-            Text("\(seconds(lowerBound))–\(seconds(upperBound)) s")
-                .font(DS.TextRole.supporting.weight(.semibold).monospacedDigit())
-                .foregroundStyle(.white)
+    private func ratioChanged(_ newValue: CropRatio) {
+        guard let ratio = newValue.ratio else { return }
+        cropRect = CropGeometry.fittedRect(ratio: ratio, mediaAspect: mediaAspect)
+    }
 
-            Text("· \(seconds(clipLength)) s")
-                .font(DS.TextRole.supporting.monospacedDigit())
-                .foregroundStyle(.secondary)
+    // MARK: Background
 
-            Spacer(minLength: 0)
+    private var backgroundStep: some View {
+        TrimBackgroundStep(
+            original: backgroundFrame,
+            cut: cutPreview.state,
+            choice: $choice,
+            footnote: "Applies one mask to every frame. Slower for longer clips.",
+            onTryAgain: { startCutPreview() }
+        )
+    }
+
+    private func choiceChanged(_ newValue: StickerBackgroundChoice) {
+        guard step == .background else { return }
+        if newValue == .aiCut {
+            startCutPreview()
+        } else {
+            cutPreview.cancel()
         }
+    }
+
+    private func startCutPreview() {
+        guard let backgroundFrame else { return }
+        cutPreview.start(from: backgroundFrame)
+    }
+
+    /// The frame the user was looking at, with the crop applied.
+    private func prepareBackground() {
+        cutPreview.reset()
+        guard let image = playback.currentImage else {
+            backgroundFrame = nil
+            return
+        }
+        let framed = hasCrop ? StickerFactory.crop(image, to: cropRect) : image
+        backgroundFrame = framed
+        if choice == .aiCut { cutPreview.start(from: framed) }
     }
 
     // MARK: - Loading
 
-    @MainActor
     private func load() async {
-        guard !didLoad else { return }
-        didLoad = true
-        isLoading = true
+        guard !hasStartedLoading else { return }
+        hasStartedLoading = true
+        loadState = .loading
 
         do {
             guard case .gif = source else { throw StickerFactory.Failure.unsupported }
-            guard let data = try? Data(contentsOf: StickerSourceStore.url(for: source)) else {
-                throw StickerFactory.Failure.empty
-            }
-            let extracted = try FrameExtractor.frames(fromGIF: data, maxFrames: 80)
-            frames = extracted
-            buildFilmstrip(extracted)
-            frameAspect = extracted.first.map { $0.image.size.width / max($0.image.size.height, 1) }
+            let url = StickerSourceStore.url(for: source)
+            let data = try await Task.detached(priority: .userInitiated) {
+                try Data(contentsOf: url)
+            }.value
+            let decoded = try await FrameExtractor.framesAsync(fromGIF: data, maxFrames: 80)
+            guard let first = decoded.first else { throw FrameExtractor.Failure.empty }
 
-            let total = extracted.reduce(0) { $0 + max($1.duration, 0) }
-            lowerBound = 0
-            upperBound = min(total, Limits.maxAnimationDuration)
-            previewIndex = 0
-            tickAccumulator = 0
-
-            isLoading = false
-            // Reduce Motion rests on the first frame instead of animating.
-            isPlaying = !reduceMotion
+            let total = decoded.reduce(0) { $0 + max($1.duration, 0) }
+            lower = 0
+            upper = min(total, Limits.maxAnimationDuration)
+            mediaAspect = first.image.size.width / max(first.image.size.height, 1)
+            thumbnails = Self.sampleThumbnails(from: decoded, count: 12)
+            playback.load(decoded, lower: lower, upper: upper)
+            loadState = .ready
+            if !reduceMotion { playback.play() }
         } catch {
-            isLoading = false
-            loadErrorMessage = error.localizedDescription
+            if Task.isCancelled { return }
+            loadState = .failed(error.localizedDescription)
+        }
+    }
+
+    private static func sampleThumbnails(from frames: [Frame], count: Int) -> [UIImage?] {
+        guard !frames.isEmpty else { return [] }
+        return (0..<count).map { index in
+            let sample = Int(Double(index) * Double(frames.count) / Double(count))
+            return frames[min(sample, frames.count - 1)].image
         }
     }
 
     private func retry() {
-        didLoad = false
-        loadErrorMessage = nil
-        isLoading = true
+        hasStartedLoading = false
+        loadState = .loading
         Task { await load() }
     }
 
-    private func buildFilmstrip(_ frames: [Frame]) {
-        let count = 16
-        guard !frames.isEmpty else { return }
-        if frames.count <= count {
-            filmstrip = frames.map(\.image)
-        } else {
-            filmstrip = (0..<count).map { index in
-                let sampleIndex = Int(Double(index) * Double(frames.count) / Double(count))
-                return frames[min(sampleIndex, frames.count - 1)].image
-            }
-        }
-    }
-
-    // MARK: - Playback / scrubbing
-
-    /// Advances the shown frame by real GIF delays. Wraps within the selection so
-    /// the preview never runs outside the trimmed range.
-    private func tickPlayback() {
-        guard isPlaying, let frames, !frames.isEmpty else { return }
-        let range = selectedRange
-        guard range.lowerBound < range.upperBound else { return }
-
-        if previewIndex < range.lowerBound || previewIndex >= range.upperBound {
-            previewIndex = range.lowerBound
-            tickAccumulator = 0
-        }
-
-        tickAccumulator += tick
-        var steps = 0
-        while steps < 120 {
-            let frameDuration = max(frames[previewIndex].duration, Limits.minFrameDuration)
-            if tickAccumulator < frameDuration { break }
-            tickAccumulator -= frameDuration
-            previewIndex += 1
-            steps += 1
-            if previewIndex >= range.upperBound {
-                previewIndex = range.lowerBound
-                break
-            }
-        }
-    }
-
-    /// The selection moved while the preview was running; keep the shown frame
-    /// inside the new window.
-    private func handleSelectionChange() {
-        let range = selectedRange
-        guard range.lowerBound < range.upperBound else { return }
-        if previewIndex < range.lowerBound || previewIndex >= range.upperBound {
-            previewIndex = range.lowerBound
-            tickAccumulator = 0
-        }
-    }
-
-    private func scrub(to time: TimeInterval) {
-        isPlaying = false
-        previewIndex = frameIndex(at: min(max(time, 0), duration))
-        tickAccumulator = 0
-    }
-
-    private func togglePlayback() {
-        guard let frames, !frames.isEmpty else { return }
-        isPlaying.toggle()
-        if isPlaying {
-            let range = selectedRange
-            if previewIndex < range.lowerBound || previewIndex >= range.upperBound {
-                previewIndex = range.lowerBound
-            }
-            tickAccumulator = 0
-        }
-    }
-
-    /// Frame index whose cumulative interval contains `time`.
-    private func frameIndex(at time: TimeInterval) -> Int {
-        guard let frames, !frames.isEmpty else { return 0 }
-        var elapsed = 0.0
-        for (index, frame) in frames.enumerated() {
-            elapsed += max(frame.duration, 0)
-            if time < elapsed { return index }
-        }
-        return frames.count - 1
+    private func teardown() {
+        playback.pause()
+        cutPreview.reset()
+        creation.cancel()
     }
 
     // MARK: - Actions
@@ -509,7 +356,9 @@ struct GIFTrimView: View {
         case .crop:
             step = .trim
         case .background:
+            cutPreview.reset()
             step = .crop
+            if !reduceMotion { playback.play() }
         }
     }
 
@@ -517,68 +366,69 @@ struct GIFTrimView: View {
         switch step {
         case .trim:
             step = .crop
+            if !reduceMotion { playback.play() }
         case .crop:
+            playback.pause()
+            prepareBackground()
             step = .background
         case .background:
-            apply()
+            create()
         }
     }
 
-    @MainActor
-    private func apply() {
-        guard frames != nil, clipLength > 0 else { return }
-        let range = lowerBound...upperBound
-        let removeBackground = backgroundChoice == .aiCut
-        isCreating = true
-        stage = .loading
-        isPlaying = false
+    private func create() {
+        guard clipLength > 0 else { return }
+        playback.pause()
 
-        creationTask = Task {
-            do {
-                let sticker = try await StickerFactory.makeAnimatedSticker(
+        let range = lower...upper
+        let removeBackground = choice == .aiCut
+        let crop = hasCrop ? cropRect : nil
+        let frames = playback.frames
+        let source = source
+
+        creation.start(
+            work: { onStage in
+                try await StickerFactory.makeAnimatedSticker(
                     fromGIF: source,
+                    frames: frames,
                     range: range,
-                    cropRect: hasCrop ? cropRect : nil,
+                    cropRect: crop,
                     removeBackground: removeBackground,
-                    onStage: { newStage in
-                        // Stage callbacks can arrive off the main actor.
-                        Task { @MainActor in
-                            stage = newStage
-                        }
-                    }
+                    onStage: onStage
                 )
-                if Task.isCancelled { return }
-                isCreating = false
-                stage = nil
-                successPulse += 1
+            },
+            onSuccess: { sticker in
                 onDone(sticker)
                 dismiss()
-            } catch {
-                if Task.isCancelled { return }
-                isCreating = false
-                stage = nil
-                errorMessage = error.localizedDescription
+            }
+        )
+    }
+
+    private func cancelCreation() {
+        creation.cancel()
+        if step != .background, !reduceMotion { playback.play() }
+    }
+}
+
+/// The GIF preview: the current frame, aspect-fit on the black stage. Reads
+/// the playback model itself so only this view redraws on each frame.
+private struct GIFStage: View {
+    let playback: GIFPlayback
+
+    var body: some View {
+        ZStack {
+            Color.black
+            if let image = playback.currentImage {
+                Image(uiImage: image)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                ProgressView()
+                    .tint(.white)
             }
         }
-    }
-
-    /// Cancels the running encode and resumes the preview.
-    private func cancelCreation() {
-        creationTask?.cancel()
-        creationTask = nil
-        isCreating = false
-        stage = nil
-        isPlaying = !reduceMotion
-    }
-
-    private func seconds(_ value: TimeInterval) -> String {
-        String(format: "%.1f", value)
-    }
-
-    private func timeString(_ value: TimeInterval) -> String {
-        guard value.isFinite, value >= 0 else { return "0:00" }
-        let total = Int(value.rounded())
-        return String(format: "%d:%02d", total / 60, total % 60)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 }
 
